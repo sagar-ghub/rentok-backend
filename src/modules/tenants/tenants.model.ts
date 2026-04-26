@@ -1,0 +1,48 @@
+import mongoose, { Document, Schema } from "mongoose";
+import { TenantStatus } from "./tenants.types";
+
+export interface ITenantDocument extends Document {
+  fullName: string;
+  propertyId: mongoose.Types.ObjectId;
+  roomNumber: string;
+  monthlyRent: number;
+  dueAmount: number;
+  status: TenantStatus;
+  kycVerified: boolean;
+  leaseStart?: Date;
+  leaseEnd?: Date;
+  remarks?: string;
+  active: boolean;
+  createdBy: mongoose.Types.ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const tenantSchema = new Schema<ITenantDocument>(
+  {
+    fullName: { type: String, required: true, trim: true },
+    propertyId: { type: Schema.Types.ObjectId, ref: "Property", required: true },
+    roomNumber: { type: String, required: true, trim: true },
+    monthlyRent: { type: Number, required: true, min: 0 },
+    dueAmount: { type: Number, default: 0, min: 0 },
+    status: {
+      type: String,
+      enum: Object.values(TenantStatus),
+      default: TenantStatus.ACTIVE,
+    },
+    kycVerified: { type: Boolean, default: false },
+    leaseStart: { type: Date },
+    leaseEnd: { type: Date },
+    remarks: { type: String, trim: true },
+    active: { type: Boolean, default: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+  },
+  { timestamps: true }
+);
+
+tenantSchema.index({ propertyId: 1 });
+tenantSchema.index({ status: 1 });
+tenantSchema.index({ active: 1 });
+tenantSchema.index({ roomNumber: 1, propertyId: 1 });
+
+export const TenantModel = mongoose.model<ITenantDocument>("Tenant", tenantSchema);

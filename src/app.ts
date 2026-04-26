@@ -1,0 +1,45 @@
+import cors from "cors";
+import express from "express";
+import helmet from "helmet";
+import morgan from "morgan";
+import { errorHandler, notFound } from "./middleware/errorHandler";
+import { authRouter } from "./modules/auth/auth.routes";
+import { propertyRouter } from "./modules/properties/properties.routes";
+import { tenantRouter } from "./modules/tenants/tenants.routes";
+import { collectionRouter } from "./modules/collections/collections.routes";
+import { maintenanceRouter } from "./modules/maintenance/maintenance.routes";
+import { expenseRouter } from "./modules/expenses/expenses.routes";
+import { financeRouter } from "./modules/finance/finance.routes";
+import { documentRouter } from "./modules/documents/documents.routes";
+import { reportRouter } from "./modules/reports/reports.routes";
+import { notificationRouter } from "./modules/notifications/notifications.routes";
+import { supportRouter } from "./modules/support/support.routes";
+import { dashboardRouter } from "./modules/dashboard/dashboard.routes";
+
+export const app = express();
+
+app.use(helmet());
+app.use(cors());
+app.use(express.json({ limit: "5mb" }));
+app.use(express.urlencoded({ extended: true }));
+app.use(morgan("dev"));
+
+app.get("/health", (_req, res) => {
+  res.status(200).json({ success: true, message: "RentOk API healthy" });
+});
+
+app.use("/api/v1/auth", authRouter);
+app.use("/api/v1/properties", propertyRouter);
+app.use("/api/v1/tenants", tenantRouter);
+app.use("/api/v1/collections", collectionRouter);
+app.use("/api/v1/maintenance", maintenanceRouter);
+app.use("/api/v1/expenses", expenseRouter);
+app.use("/api/v1/finance", financeRouter);
+app.use("/api/v1/documents", documentRouter);
+app.use("/api/v1/reports", reportRouter);
+app.use("/api/v1/notifications", notificationRouter);
+app.use("/api/v1/support", supportRouter);
+app.use("/api/v1/dashboard", dashboardRouter);
+
+app.use(notFound);
+app.use(errorHandler);

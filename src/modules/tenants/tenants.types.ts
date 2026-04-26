@@ -1,0 +1,40 @@
+export enum TenantStatus {
+  ACTIVE = "active",
+  NOTICE = "notice",
+  VACATED = "vacated",
+  INACTIVE = "inactive",
+}
+
+export interface ITenant {
+  _id: string;
+  fullName: string;
+  propertyId: string;
+  roomNumber: string;
+  monthlyRent: number;
+  dueAmount: number;
+  status: TenantStatus;
+  kycVerified: boolean;
+  leaseStart?: Date;
+  leaseEnd?: Date;
+  remarks?: string;
+  active: boolean;
+}
+
+export interface CreateTenantInput {
+  fullName: string;
+  propertyId: string;
+  roomNumber: string;
+  monthlyRent: number;
+  dueAmount?: number;
+  status?: TenantStatus;
+  kycVerified?: boolean;
+  leaseStart?: Date;
+  leaseEnd?: Date;
+  remarks?: string;
+}
+
+export interface UpdateLeaseInput {
+  leaseEnd?: Date;
+  monthlyRent?: number;
+  remarks?: string;
+}

@@ -1,0 +1,22 @@
+import { z } from "zod";
+import { MaintenancePriority, MaintenanceStatus } from "./maintenance.types";
+
+export const maintenanceFilterSchema = z.object({
+  status: z.nativeEnum(MaintenanceStatus).optional(),
+});
+
+export const createMaintenanceSchema = z.object({
+  propertyId: z.string().min(1),
+  tenantId: z.string().optional(),
+  roomNumber: z.string().min(1),
+  title: z.string().min(3),
+  description: z.string().optional(),
+  priority: z.nativeEnum(MaintenancePriority),
+  estimatedCost: z.number().min(0).optional(),
+});
+
+export const updateMaintenanceStatusSchema = z.object({
+  status: z.nativeEnum(MaintenanceStatus),
+  serviceProvider: z.string().trim().optional(),
+  actualCost: z.number().min(0).optional(),
+});
