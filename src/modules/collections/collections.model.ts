@@ -15,6 +15,7 @@ export interface IPaymentDocument extends Document {
   paidOn: Date;
   mode: PaymentMode;
   utr?: string;
+  notes?: string;
   receiptNo: string;
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
@@ -32,6 +33,7 @@ const paymentSchema = new Schema<IPaymentDocument>(
     paidOn: { type: Date, required: true },
     mode: { type: String, enum: Object.values(PaymentMode), required: true },
     utr: { type: String, trim: true },
+    notes: { type: String, trim: true },
     receiptNo: { type: String, required: true, unique: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },

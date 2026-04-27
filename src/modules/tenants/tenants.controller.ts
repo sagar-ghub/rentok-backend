@@ -47,7 +47,22 @@ export const updateTenantLease = asyncHandler(
   }
 );
 
+export const updateTenant = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const tenant = await tenantService.updateTenant(
+    String(req.params.tenantId),
+    req.body,
+    req.user!.userId,
+    req.user!.role
+  );
+  return sendSuccess(res, "Tenant updated", { tenant });
+});
+
 export const deleteTenant = asyncHandler(async (req: AuthRequest, res: Response) => {
-  await tenantService.softDelete(String(req.params.tenantId), req.user!.userId, req.user!.role);
+  await tenantService.softDelete(
+    String(req.params.tenantId),
+    req.body,
+    req.user!.userId,
+    req.user!.role
+  );
   return sendSuccess(res, "Tenant removed from property");
 });

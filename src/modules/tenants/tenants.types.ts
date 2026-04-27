@@ -25,6 +25,7 @@ export interface ITenant {
   remarks?: string;
   active: boolean;
   vacatedOn?: Date;
+  vacateReason?: string;
 }
 
 export interface CreateTenantInput {
@@ -50,4 +51,25 @@ export interface UpdateLeaseInput {
   leaseEnd?: Date;
   monthlyRent?: number;
   remarks?: string;
+}
+
+export interface UpdateTenantInput {
+  fullName?: string;
+  fullAddress?: string;
+  phone?: string;
+  roomNumber?: string;
+  monthlyRent?: number;
+  rentDueDay?: number;
+  joinedOn?: Date;
+  advanceAmount?: number;
+  openingDueAmount?: number;
+  kycVerified?: boolean;
+  leaseStart?: Date;
+  leaseEnd?: Date;
+  remarks?: string;
+}
+
+export interface RemoveTenantInput {
+  reason: string;
+  vacatedOn?: Date;
 }

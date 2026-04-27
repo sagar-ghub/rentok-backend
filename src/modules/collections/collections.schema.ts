@@ -24,10 +24,27 @@ export const paymentFilterSchema = z.object({
       .regex(monthRegex, "month must be YYYY-MM")
       .optional()
   ),
+  tenantId: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().optional()
+  ),
 });
 
 export const reminderSchema = z.object({
   tenantIds: z.array(z.string().min(1)).min(1),
   channel: z.nativeEnum(ReminderChannel),
   message: z.string().trim().optional(),
+});
+
+export const updatePaymentSchema = z.object({
+  amount: z.number().positive().optional(),
+  dueMonth: z
+    .preprocess(
+      (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+      z.string().regex(monthRegex, "dueMonth must be YYYY-MM").optional()
+    ),
+  paidOn: z.coerce.date().optional(),
+  mode: z.nativeEnum(PaymentMode).optional(),
+  utr: z.string().trim().optional(),
+  notes: z.string().trim().optional(),
 });

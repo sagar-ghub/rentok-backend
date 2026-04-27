@@ -6,11 +6,14 @@ import {
   deleteTenant,
   getTenant,
   listTenants,
+  updateTenant,
   updateTenantLease,
 } from "./tenants.controller";
 import {
   createTenantSchema,
+  removeTenantSchema,
   tenantFilterSchema,
+  updateTenantSchema,
   updateLeaseSchema,
 } from "./tenants.schema";
 
@@ -20,9 +23,10 @@ tenantRouter.use(protect);
 tenantRouter.get("/", validate(tenantFilterSchema, "query"), listTenants);
 tenantRouter.post("/", validate(createTenantSchema), createTenant);
 tenantRouter.get("/:tenantId", getTenant);
+tenantRouter.put("/:tenantId", validate(updateTenantSchema), updateTenant);
 tenantRouter.patch(
   "/:tenantId/lease",
   validate(updateLeaseSchema),
   updateTenantLease
 );
-tenantRouter.delete("/:tenantId", deleteTenant);
+tenantRouter.patch("/:tenantId/remove", validate(removeTenantSchema), deleteTenant);

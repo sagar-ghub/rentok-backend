@@ -26,6 +26,27 @@ export const updateLeaseSchema = z.object({
   remarks: z.string().trim().optional(),
 });
 
+export const updateTenantSchema = z.object({
+  fullName: z.string().trim().min(2).optional(),
+  fullAddress: z.string().trim().min(5).optional(),
+  phone: z.string().trim().min(8).max(20).optional(),
+  roomNumber: z.string().trim().optional(),
+  monthlyRent: z.number().min(0).optional(),
+  rentDueDay: z.number().int().min(1).max(31).optional(),
+  joinedOn: z.coerce.date().optional(),
+  advanceAmount: z.number().min(0).optional(),
+  openingDueAmount: z.number().min(0).optional(),
+  kycVerified: z.boolean().optional(),
+  leaseStart: z.coerce.date().optional(),
+  leaseEnd: z.coerce.date().optional(),
+  remarks: z.string().trim().optional(),
+});
+
+export const removeTenantSchema = z.object({
+  reason: z.string().trim().min(3),
+  vacatedOn: z.coerce.date().optional(),
+});
+
 export const tenantFilterSchema = z.object({
   propertyId: z.preprocess(
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),

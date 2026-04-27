@@ -14,12 +14,22 @@ export const collectPayment = asyncHandler(async (req: AuthRequest, res: Respons
 });
 
 export const listPayments = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const payments = await collectionService.listPayments(
-    req.query.month as string | undefined,
+  const tenantId = req.query.tenantId as string | undefined;
+  const month = req.query.month as string | undefined;
+  const payments = tenantId
+    ? await collectionService.listTenantPayments(tenantId, month, req.user!.userId, req.user!.role)
+    : await collectionService.listPayments(month, req.user!.userId, req.user!.role);
+  return sendSuccess(res, "Payments fetched", { payments });
+});
+
+export const updatePayment = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const payment = await collectionService.updatePayment(
+    String(req.params.paymentId),
+    req.body,
     req.user!.userId,
     req.user!.role
   );
-  return sendSuccess(res, "Payments fetched", { payments });
+  return sendSuccess(res, "Payment updated", { payment });
 });
 
 export const queueReminders = asyncHandler(async (req: AuthRequest, res: Response) => {

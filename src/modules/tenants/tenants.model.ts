@@ -20,6 +20,7 @@ export interface ITenantDocument extends Document {
   remarks?: string;
   active: boolean;
   vacatedOn?: Date;
+  vacateReason?: string;
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -49,6 +50,7 @@ const tenantSchema = new Schema<ITenantDocument>(
     remarks: { type: String, trim: true },
     active: { type: Boolean, default: true },
     vacatedOn: { type: Date },
+    vacateReason: { type: String, trim: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true }

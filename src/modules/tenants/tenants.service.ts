@@ -11,7 +11,13 @@ import {
   getAccruedDueMonths,
 } from "./tenants.due";
 import { ITenantDocument, TenantModel } from "./tenants.model";
-import { CreateTenantInput, UpdateLeaseInput, TenantStatus } from "./tenants.types";
+import {
+  CreateTenantInput,
+  RemoveTenantInput,
+  UpdateLeaseInput,
+  UpdateTenantInput,
+  TenantStatus,
+} from "./tenants.types";
 
 class TenantService {
   async list(
@@ -137,12 +143,48 @@ class TenantService {
     }
   }
 
-  async softDelete(tenantId: string, userId: string, role: UserRole) {
+  async updateTenant(tenantId: string, payload: UpdateTenantInput, userId: string, role: UserRole) {
+    try {
+      const existing = await this.getById(tenantId, userId, role);
+      if (payload.joinedOn && payload.joinedOn > new Date()) {
+        throw new AppError("joinedOn cannot be in the future", 400);
+      }
+
+      const tenant = await TenantModel.findOneAndUpdate(
+        { _id: existing._id, active: true },
+        { $set: payload },
+        { new: true, runValidators: true }
+      );
+
+      if (!tenant) {
+        throw new AppError("Tenant not found", 404);
+      }
+      await this.recomputeDueForTenantCollection([tenant]);
+      logger.info("Tenant updated", { tenantId });
+      return tenant;
+    } catch (error) {
+      logger.error("Failed to update tenant", { error, tenantId, payload });
+      throw error;
+    }
+  }
+
+  async softDelete(
+    tenantId: string,
+    payload: RemoveTenantInput,
+    userId: string,
+    role: UserRole
+  ) {
     const tenant = await this.getById(tenantId, userId, role);
+    const vacatedOn = payload.vacatedOn ?? new Date();
+    if (vacatedOn < tenant.joinedOn) {
+      throw new AppError("vacatedOn cannot be earlier than joinedOn", 400);
+    }
 
     tenant.active = false;
     tenant.status = TenantStatus.VACATED;
-    tenant.vacatedOn = new Date();
+    tenant.vacatedOn = vacatedOn;
+    tenant.vacateReason = payload.reason;
+    await this.recomputeDueForTenantCollection([tenant]);
     await tenant.save();
 
     const property = await PropertyModel.findById(tenant.propertyId);
@@ -152,7 +194,7 @@ class TenantService {
       await property.save();
     }
 
-    logger.info("Tenant soft deleted", { tenantId });
+    logger.info("Tenant removed from property", { tenantId, reason: payload.reason });
   }
 
   private async recomputeDueForTenantCollection(tenants: ITenantDocument[]) {

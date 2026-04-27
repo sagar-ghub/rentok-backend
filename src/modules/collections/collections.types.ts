@@ -25,10 +25,20 @@ export interface CollectPaymentInput {
   paidOn: Date;
   mode: PaymentMode;
   utr?: string;
+  notes?: string;
 }
 
 export interface ReminderInput {
   tenantIds: string[];
   channel: ReminderChannel;
   message?: string;
+}
+
+export interface UpdatePaymentInput {
+  amount?: number;
+  dueMonth?: string;
+  paidOn?: Date;
+  mode?: PaymentMode;
+  utr?: string;
+  notes?: string;
 }
