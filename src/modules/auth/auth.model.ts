@@ -6,6 +6,8 @@ export interface IUserDocument extends Document {
   phone: string;
   password: string;
   role: UserRole;
+  ownerId?: mongoose.Types.ObjectId;
+  managedPropertyIds: mongoose.Types.ObjectId[];
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -19,9 +21,11 @@ const userSchema = new Schema<IUserDocument>(
     role: {
       type: String,
       enum: Object.values(UserRole),
-      default: UserRole.STAFF,
+      default: UserRole.OWNER,
       required: true,
     },
+    ownerId: { type: Schema.Types.ObjectId, ref: "User" },
+    managedPropertyIds: [{ type: Schema.Types.ObjectId, ref: "Property" }],
     active: { type: Boolean, default: true },
   },
   { timestamps: true }
@@ -29,6 +33,7 @@ const userSchema = new Schema<IUserDocument>(
 
 userSchema.index({ phone: 1 }, { unique: true });
 userSchema.index({ role: 1 });
+userSchema.index({ ownerId: 1 });
 
 export interface IRefreshTokenDocument extends Document {
   userId: mongoose.Types.ObjectId;

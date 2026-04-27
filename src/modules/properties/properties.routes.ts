@@ -1,5 +1,6 @@
 import { Router } from "express";
-import { protect } from "../../middleware/auth";
+import { protect, requireRoles } from "../../middleware/auth";
+import { UserRole } from "../../types";
 import { validate } from "../../middleware/validate";
 import {
   createProperty,
@@ -14,7 +15,17 @@ export const propertyRouter = Router();
 
 propertyRouter.use(protect);
 propertyRouter.get("/", listProperties);
-propertyRouter.post("/", validate(createPropertySchema), createProperty);
+propertyRouter.post(
+  "/",
+  requireRoles(UserRole.ADMIN, UserRole.OWNER),
+  validate(createPropertySchema),
+  createProperty
+);
 propertyRouter.get("/:id", getProperty);
-propertyRouter.put("/:id", validate(updatePropertySchema), updateProperty);
-propertyRouter.delete("/:id", deleteProperty);
+propertyRouter.put(
+  "/:id",
+  requireRoles(UserRole.ADMIN, UserRole.OWNER),
+  validate(updatePropertySchema),
+  updateProperty
+);
+propertyRouter.delete("/:id", requireRoles(UserRole.ADMIN, UserRole.OWNER), deleteProperty);

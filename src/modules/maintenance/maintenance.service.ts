@@ -1,5 +1,7 @@
 import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/errorHandler";
+import { UserRole } from "../../types";
+import { assertPropertyAccess, getScopedPropertyIds } from "../auth/accessScope";
 import { MaintenanceModel } from "./maintenance.model";
 import {
   CreateMaintenanceInput,
@@ -8,11 +10,15 @@ import {
 } from "./maintenance.types";
 
 class MaintenanceService {
-  async list(status?: MaintenanceStatus) {
+  async list(status: MaintenanceStatus | undefined, userId: string, role: UserRole) {
     try {
       const query: Record<string, unknown> = {};
       if (status) {
         query.status = status;
+      }
+      const scopedPropertyIds = await getScopedPropertyIds(userId, role);
+      if (role !== UserRole.ADMIN) {
+        query.propertyId = { $in: scopedPropertyIds ?? [] };
       }
       return MaintenanceModel.find(query).sort({ createdAt: -1 });
     } catch (error) {
@@ -21,8 +27,9 @@ class MaintenanceService {
     }
   }
 
-  async create(payload: CreateMaintenanceInput, userId: string) {
+  async create(payload: CreateMaintenanceInput, userId: string, role: UserRole) {
     try {
+      await assertPropertyAccess(payload.propertyId, userId, role);
       const request = await MaintenanceModel.create({
         ...payload,
         createdBy: userId,
@@ -35,8 +42,19 @@ class MaintenanceService {
     }
   }
 
-  async updateStatus(requestId: string, payload: UpdateMaintenanceStatusInput) {
+  async updateStatus(
+    requestId: string,
+    payload: UpdateMaintenanceStatusInput,
+    userId: string,
+    role: UserRole
+  ) {
     try {
+      const existing = await MaintenanceModel.findById(requestId);
+      if (!existing) {
+        throw new AppError("Maintenance request not found", 404);
+      }
+      await assertPropertyAccess(existing.propertyId.toString(), userId, role);
+
       const request = await MaintenanceModel.findByIdAndUpdate(
         requestId,
         { $set: payload },

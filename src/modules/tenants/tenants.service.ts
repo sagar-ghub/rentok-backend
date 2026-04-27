@@ -1,14 +1,29 @@
 import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/errorHandler";
+import { UserRole } from "../../types";
+import { assertPropertyAccess, getScopedPropertyIds } from "../auth/accessScope";
 import { PropertyModel } from "../properties/properties.model";
 import { TenantModel } from "./tenants.model";
 import { CreateTenantInput, UpdateLeaseInput, TenantStatus } from "./tenants.types";
 
 class TenantService {
-  async list(filters: { propertyId?: string; status?: TenantStatus }) {
+  async list(
+    filters: { propertyId?: string; status?: TenantStatus },
+    userId: string,
+    role: UserRole
+  ) {
     try {
       const query: Record<string, unknown> = { active: true };
+
+      const scopedPropertyIds = await getScopedPropertyIds(userId, role);
+      if (role !== UserRole.ADMIN) {
+        query.propertyId = { $in: scopedPropertyIds ?? [] };
+      }
+
       if (filters.propertyId) {
+        if (role !== UserRole.ADMIN && !(scopedPropertyIds ?? []).includes(filters.propertyId)) {
+          throw new AppError("Forbidden for this property", 403);
+        }
         query.propertyId = filters.propertyId;
       }
       if (filters.status) {
@@ -21,8 +36,10 @@ class TenantService {
     }
   }
 
-  async create(payload: CreateTenantInput, userId: string) {
+  async create(payload: CreateTenantInput, userId: string, role: UserRole) {
     try {
+      await assertPropertyAccess(payload.propertyId, userId, role);
+
       const property = await PropertyModel.findOne({
         _id: payload.propertyId,
         active: true,
@@ -55,18 +72,20 @@ class TenantService {
     }
   }
 
-  async getById(tenantId: string) {
+  async getById(tenantId: string, userId: string, role: UserRole) {
     const tenant = await TenantModel.findOne({ _id: tenantId, active: true });
     if (!tenant) {
       throw new AppError("Tenant not found", 404);
     }
+    await assertPropertyAccess(tenant.propertyId.toString(), userId, role);
     return tenant;
   }
 
-  async updateLease(tenantId: string, payload: UpdateLeaseInput) {
+  async updateLease(tenantId: string, payload: UpdateLeaseInput, userId: string, role: UserRole) {
     try {
+      const existing = await this.getById(tenantId, userId, role);
       const tenant = await TenantModel.findOneAndUpdate(
-        { _id: tenantId, active: true },
+        { _id: existing._id, active: true },
         { $set: payload },
         { new: true, runValidators: true }
       );
@@ -82,11 +101,8 @@ class TenantService {
     }
   }
 
-  async softDelete(tenantId: string) {
-    const tenant = await TenantModel.findOne({ _id: tenantId, active: true });
-    if (!tenant) {
-      throw new AppError("Tenant not found", 404);
-    }
+  async softDelete(tenantId: string, userId: string, role: UserRole) {
+    const tenant = await this.getById(tenantId, userId, role);
 
     tenant.active = false;
     tenant.status = TenantStatus.INACTIVE;

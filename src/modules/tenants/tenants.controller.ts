@@ -6,19 +6,26 @@ import { tenantService } from "./tenants.service";
 
 export const listTenants = asyncHandler(async (req: AuthRequest, res: Response) => {
   const tenants = await tenantService.list({
-    propertyId: req.query.propertyId as string | undefined,
-    status: req.query.status as never,
-  });
+      propertyId: req.query.propertyId as string | undefined,
+      status: req.query.status as never,
+    },
+    req.user!.userId,
+    req.user!.role
+  );
   return sendSuccess(res, "Tenants fetched", { tenants });
 });
 
 export const createTenant = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const tenant = await tenantService.create(req.body, req.user!.userId);
+  const tenant = await tenantService.create(req.body, req.user!.userId, req.user!.role);
   return sendSuccess(res, "Tenant created", { tenant }, 201);
 });
 
 export const getTenant = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const tenant = await tenantService.getById(String(req.params.tenantId));
+  const tenant = await tenantService.getById(
+    String(req.params.tenantId),
+    req.user!.userId,
+    req.user!.role
+  );
   return sendSuccess(res, "Tenant fetched", { tenant });
 });
 
@@ -26,13 +33,15 @@ export const updateTenantLease = asyncHandler(
   async (req: AuthRequest, res: Response) => {
     const tenant = await tenantService.updateLease(
       String(req.params.tenantId),
-      req.body
+      req.body,
+      req.user!.userId,
+      req.user!.role
     );
     return sendSuccess(res, "Tenant lease updated", { tenant });
   }
 );
 
 export const deleteTenant = asyncHandler(async (req: AuthRequest, res: Response) => {
-  await tenantService.softDelete(String(req.params.tenantId));
+  await tenantService.softDelete(String(req.params.tenantId), req.user!.userId, req.user!.role);
   return sendSuccess(res, "Tenant deleted");
 });

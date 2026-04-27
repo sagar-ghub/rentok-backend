@@ -26,6 +26,7 @@ export interface RegisterInput {
   phone: string;
   password: string;
   role: UserRole;
+  ownerId?: string;
 }
 
 export interface LoginInput {

@@ -12,6 +12,7 @@ export const registerSchema = z.object({
   phone: phoneSchema,
   password: z.string().min(6, "Password must be at least 6 chars"),
   role: z.nativeEnum(UserRole),
+  ownerId: z.string().trim().optional(),
 });
 
 export const loginSchema = z.object({

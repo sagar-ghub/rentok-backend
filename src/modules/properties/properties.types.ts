@@ -5,6 +5,7 @@ export interface IProperty {
   totalBeds: number;
   occupiedBeds: number;
   caretaker: string;
+  caretakerUserIds?: string[];
   active: boolean;
   createdBy: string;
   createdAt: Date;
@@ -17,6 +18,7 @@ export interface CreatePropertyInput {
   totalBeds: number;
   occupiedBeds?: number;
   caretaker: string;
+  caretakerUserIds?: string[];
 }
 
 export interface UpdatePropertyInput {
@@ -25,4 +27,5 @@ export interface UpdatePropertyInput {
   totalBeds?: number;
   occupiedBeds?: number;
   caretaker?: string;
+  caretakerUserIds?: string[];
 }

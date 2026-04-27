@@ -12,6 +12,19 @@ import {
 import { AuthPayload, LoginInput, RegisterInput } from "./auth.types";
 
 class AuthService {
+  private normalizeStoredRole(role: string): UserRole {
+    if (role === "manager") {
+      return UserRole.OWNER;
+    }
+    if (role === "staff") {
+      return UserRole.CARETAKER;
+    }
+    if (role === UserRole.ADMIN || role === UserRole.OWNER || role === UserRole.CARETAKER) {
+      return role;
+    }
+    return UserRole.CARETAKER;
+  }
+
   private createAccessToken(userId: string, role: UserRole): string {
     return jwt.sign({ userId, role }, env.JWT_SECRET, {
       expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions["expiresIn"],
@@ -56,11 +69,13 @@ class AuthService {
       const hashedPassword = await bcrypt.hash(payload.password, 10);
       const user = await UserModel.create({
         ...payload,
+        ownerId: payload.role === UserRole.CARETAKER ? payload.ownerId : undefined,
         password: hashedPassword,
       });
 
-      const token = this.createAccessToken(user._id.toString(), user.role);
-      const refreshToken = this.createRefreshToken(user._id.toString(), user.role);
+      const role = this.normalizeStoredRole(user.role);
+      const token = this.createAccessToken(user._id.toString(), role);
+      const refreshToken = this.createRefreshToken(user._id.toString(), role);
 
       await RefreshTokenModel.create({
         userId: user._id,
@@ -72,7 +87,7 @@ class AuthService {
       return this.toAuthResponse(token, refreshToken, {
         _id: user._id.toString(),
         name: user.name,
-        role: user.role,
+        role,
       });
     } catch (error) {
       logger.error("Failed to register user", { error, payload });
@@ -92,8 +107,9 @@ class AuthService {
         throw new AppError("Invalid credentials", 401);
       }
 
-      const token = this.createAccessToken(user._id.toString(), user.role);
-      const refreshToken = this.createRefreshToken(user._id.toString(), user.role);
+      const role = this.normalizeStoredRole(user.role);
+      const token = this.createAccessToken(user._id.toString(), role);
+      const refreshToken = this.createRefreshToken(user._id.toString(), role);
 
       await RefreshTokenModel.create({
         userId: user._id,
@@ -105,7 +121,7 @@ class AuthService {
       return this.toAuthResponse(token, refreshToken, {
         _id: user._id.toString(),
         name: user.name,
-        role: user.role,
+        role,
       });
     } catch (error) {
       logger.error("Failed to login user", { error, payload });
@@ -128,9 +144,10 @@ class AuthService {
       }
 
       const decoded = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET) as jwt.JwtPayload;
+      const role = this.normalizeStoredRole(String(decoded.role));
       const token = this.createAccessToken(
         (decoded.userId as string) ?? tokenDoc.userId.toString(),
-        decoded.role as UserRole
+        role
       );
 
       logger.info("Access token refreshed", { userId: tokenDoc.userId.toString() });

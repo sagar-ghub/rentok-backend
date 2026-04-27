@@ -10,7 +10,8 @@ export const getPnlReport = asyncHandler(async (req: AuthRequest, res: Response)
       from: new Date(req.query.from as string),
       to: new Date(req.query.to as string),
     },
-    req.user!.userId
+    req.user!.userId,
+    req.user!.role
   );
   return sendSuccess(res, "PNL report generated", report);
 });

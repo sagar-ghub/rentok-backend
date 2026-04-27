@@ -1,17 +1,20 @@
 import { v4 as uuid } from "uuid";
 import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/errorHandler";
+import { UserRole } from "../../types";
+import { assertPropertyAccess, getScopedPropertyIds } from "../auth/accessScope";
 import { TenantModel } from "../tenants/tenants.model";
 import { PaymentModel, ReminderModel } from "./collections.model";
 import { CollectPaymentInput, ReminderInput } from "./collections.types";
 
 class CollectionService {
-  async collectPayment(payload: CollectPaymentInput, userId: string) {
+  async collectPayment(payload: CollectPaymentInput, userId: string, role: UserRole) {
     try {
       const tenant = await TenantModel.findOne({ _id: payload.tenantId, active: true });
       if (!tenant) {
         throw new AppError("Tenant not found", 404);
       }
+      await assertPropertyAccess(tenant.propertyId.toString(), userId, role);
 
       const receiptNo = `RCT-${payload.dueMonth}-${uuid().slice(0, 8).toUpperCase()}`;
       const month = payload.dueMonth;
@@ -40,26 +43,38 @@ class CollectionService {
     }
   }
 
-  async listPayments(month?: string) {
+  async listPayments(month: string | undefined, userId: string, role: UserRole) {
     const query: Record<string, unknown> = {};
     if (month) {
       query.month = month;
     }
+    const scopedPropertyIds = await getScopedPropertyIds(userId, role);
+    if (role !== UserRole.ADMIN) {
+      query.propertyId = { $in: scopedPropertyIds ?? [] };
+    }
     return PaymentModel.find(query).sort({ paidOn: -1 });
   }
 
-  async queueReminders(payload: ReminderInput, userId: string) {
+  async queueReminders(payload: ReminderInput, userId: string, role: UserRole) {
     try {
-      const tenantsCount = await TenantModel.countDocuments({
+      const scopedPropertyIds = await getScopedPropertyIds(userId, role);
+      const query: Record<string, unknown> = {
         _id: { $in: payload.tenantIds },
         active: true,
-      });
+      };
+      if (role !== UserRole.ADMIN) {
+        query.propertyId = { $in: scopedPropertyIds ?? [] };
+      }
+
+      const tenants = await TenantModel.find(query).select("_id");
+      const tenantsCount = tenants.length;
       if (!tenantsCount) {
         throw new AppError("No valid tenants found for reminder", 400);
       }
 
       const reminder = await ReminderModel.create({
         ...payload,
+        tenantIds: tenants.map((tenant) => tenant._id),
         requestedBy: userId,
       });
       logger.info("Reminder job queued", {

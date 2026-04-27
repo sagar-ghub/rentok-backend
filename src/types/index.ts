@@ -2,8 +2,8 @@ import { Request } from "express";
 
 export enum UserRole {
   ADMIN = "admin",
-  MANAGER = "manager",
-  STAFF = "staff",
+  OWNER = "owner",
+  CARETAKER = "caretaker",
 }
 
 export interface JwtPayload {

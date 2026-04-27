@@ -6,6 +6,7 @@ export const createPropertySchema = z.object({
   totalBeds: z.number().int().positive(),
   occupiedBeds: z.number().int().min(0).optional(),
   caretaker: z.string().trim().min(2),
+  caretakerUserIds: z.array(z.string().min(1)).optional(),
 });
 
 export const updatePropertySchema = createPropertySchema.partial();
