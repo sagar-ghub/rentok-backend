@@ -33,6 +33,18 @@ export const updateProperty = asyncHandler(async (req: AuthRequest, res: Respons
   return sendSuccess(res, "Property updated", { property });
 });
 
+export const assignPropertyCaretaker = asyncHandler(
+  async (req: AuthRequest, res: Response) => {
+    const property = await propertyService.assignCaretaker(
+      String(req.params.id),
+      req.body,
+      req.user!.userId,
+      req.user!.role
+    );
+    return sendSuccess(res, "Property caretaker updated", { property });
+  }
+);
+
 export const deleteProperty = asyncHandler(async (req: AuthRequest, res: Response) => {
   await propertyService.softDelete(String(req.params.id), req.user!.userId, req.user!.role);
   return sendSuccess(res, "Property deleted");

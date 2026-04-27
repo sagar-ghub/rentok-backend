@@ -1,7 +1,7 @@
 export interface DashboardSummary {
   totalProperties: number;
-  occupiedBeds: number;
-  totalBeds: number;
+  occupiedProperties: number;
+  availableProperties: number;
   activeTenants: number;
   pendingDues: number;
   monthCollection: number;

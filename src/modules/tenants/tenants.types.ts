@@ -8,9 +8,14 @@ export enum TenantStatus {
 export interface ITenant {
   _id: string;
   fullName: string;
+  fullAddress: string;
+  phone: string;
   propertyId: string;
-  roomNumber: string;
+  roomNumber?: string;
   monthlyRent: number;
+  rentDueDay: number;
+  joinedOn: Date;
+  advanceAmount: number;
   dueAmount: number;
   status: TenantStatus;
   kycVerified: boolean;
@@ -22,9 +27,14 @@ export interface ITenant {
 
 export interface CreateTenantInput {
   fullName: string;
+  fullAddress: string;
+  phone: string;
   propertyId: string;
-  roomNumber: string;
+  roomNumber?: string;
   monthlyRent: number;
+  rentDueDay: number;
+  joinedOn: Date;
+  advanceAmount?: number;
   dueAmount?: number;
   status?: TenantStatus;
   kycVerified?: boolean;

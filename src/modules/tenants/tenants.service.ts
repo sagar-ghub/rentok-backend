@@ -3,6 +3,7 @@ import { AppError } from "../../middleware/errorHandler";
 import { UserRole } from "../../types";
 import { assertPropertyAccess, getScopedPropertyIds } from "../auth/accessScope";
 import { PropertyModel } from "../properties/properties.model";
+import { PropertyOccupancyStatus } from "../properties/properties.types";
 import { TenantModel } from "./tenants.model";
 import { CreateTenantInput, UpdateLeaseInput, TenantStatus } from "./tenants.types";
 
@@ -47,20 +48,28 @@ class TenantService {
       if (!property) {
         throw new AppError("Property not found", 404);
       }
-      if (property.occupiedBeds >= property.totalBeds) {
-        throw new AppError("No beds available in this property", 400);
+
+      const existingActiveTenant = await TenantModel.findOne({
+        propertyId: payload.propertyId,
+        active: true,
+        status: TenantStatus.ACTIVE,
+      });
+      if (existingActiveTenant) {
+        throw new AppError("Property is currently occupied. Remove existing tenant first.", 400);
       }
 
       const tenant = await TenantModel.create({
         ...payload,
         status: payload.status ?? TenantStatus.ACTIVE,
+        advanceAmount: payload.advanceAmount ?? 0,
         dueAmount: payload.dueAmount ?? 0,
         kycVerified: payload.kycVerified ?? false,
         createdBy: userId,
       });
 
       if (tenant.status === TenantStatus.ACTIVE) {
-        property.occupiedBeds += 1;
+        property.occupancyStatus = PropertyOccupancyStatus.OCCUPIED;
+        property.currentTenantId = tenant._id as never;
         await property.save();
       }
 
@@ -109,8 +118,9 @@ class TenantService {
     await tenant.save();
 
     const property = await PropertyModel.findById(tenant.propertyId);
-    if (property && property.occupiedBeds > 0) {
-      property.occupiedBeds -= 1;
+    if (property) {
+      property.occupancyStatus = PropertyOccupancyStatus.AVAILABLE;
+      property.currentTenantId = undefined;
       await property.save();
     }
 

@@ -3,9 +3,14 @@ import { TenantStatus } from "./tenants.types";
 
 export const createTenantSchema = z.object({
   fullName: z.string().trim().min(2),
+  fullAddress: z.string().trim().min(5),
+  phone: z.string().trim().min(8).max(20),
   propertyId: z.string().trim().min(1),
-  roomNumber: z.string().trim().min(1),
+  roomNumber: z.string().trim().optional(),
   monthlyRent: z.number().min(0),
+  rentDueDay: z.number().int().min(1).max(31),
+  joinedOn: z.coerce.date(),
+  advanceAmount: z.number().min(0).optional(),
   dueAmount: z.number().min(0).optional(),
   status: z.nativeEnum(TenantStatus).optional(),
   kycVerified: z.boolean().optional(),

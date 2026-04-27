@@ -7,6 +7,7 @@ import { ExpenseModel } from "../expenses/expenses.model";
 import { MaintenanceModel } from "../maintenance/maintenance.model";
 import { MaintenanceStatus } from "../maintenance/maintenance.types";
 import { PropertyModel } from "../properties/properties.model";
+import { PropertyOccupancyStatus } from "../properties/properties.types";
 import { TenantModel } from "../tenants/tenants.model";
 import { TenantStatus } from "../tenants/tenants.types";
 import { DashboardSummary } from "./dashboard.types";
@@ -72,13 +73,15 @@ class DashboardService {
       ]),
     ]);
 
-    const totalBeds = properties.reduce((sum, item) => sum + item.totalBeds, 0);
-    const occupiedBeds = properties.reduce((sum, item) => sum + item.occupiedBeds, 0);
+    const occupiedProperties = properties.filter(
+      (property) => property.occupancyStatus === PropertyOccupancyStatus.OCCUPIED
+    ).length;
+    const availableProperties = Math.max(0, properties.length - occupiedProperties);
 
     const summary: DashboardSummary = {
       totalProperties: properties.length,
-      occupiedBeds,
-      totalBeds,
+      occupiedProperties,
+      availableProperties,
       activeTenants,
       pendingDues: pendingDuesAgg[0]?.total ?? 0,
       monthCollection: monthCollectionAgg[0]?.total ?? 0,

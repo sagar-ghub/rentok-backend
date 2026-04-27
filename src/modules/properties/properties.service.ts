@@ -17,16 +17,8 @@ class PropertyService {
         throw new AppError("Caretaker cannot create properties", 403);
       }
 
-      if (
-        payload.occupiedBeds !== undefined &&
-        payload.occupiedBeds > payload.totalBeds
-      ) {
-        throw new AppError("occupiedBeds cannot exceed totalBeds", 400);
-      }
-
       const property = await PropertyModel.create({
         ...payload,
-        occupiedBeds: payload.occupiedBeds ?? 0,
         caretakerUserIds: payload.caretakerUserIds ?? [],
         createdBy: userId,
       });
@@ -56,13 +48,6 @@ class PropertyService {
     try {
       if (role === UserRole.CARETAKER) {
         throw new AppError("Caretaker cannot update properties", 403);
-      }
-
-      const current = await this.getById(propertyId, userId, role);
-      const totalBeds = payload.totalBeds ?? current.totalBeds;
-      const occupiedBeds = payload.occupiedBeds ?? current.occupiedBeds;
-      if (occupiedBeds > totalBeds) {
-        throw new AppError("occupiedBeds cannot exceed totalBeds", 400);
       }
 
       const updateQuery =
@@ -101,6 +86,31 @@ class PropertyService {
       throw new AppError("Property not found", 404);
     }
     logger.info("Property soft deleted", { propertyId });
+    return updated;
+  }
+
+  async assignCaretaker(
+    propertyId: string,
+    payload: { caretaker?: string; caretakerPhone: string },
+    userId: string,
+    role: UserRole
+  ) {
+    if (role === UserRole.CARETAKER) {
+      throw new AppError("Caretaker cannot assign caretaker details", 403);
+    }
+
+    const query =
+      role === UserRole.ADMIN ? { _id: propertyId } : { _id: propertyId, createdBy: userId };
+    const updated = await PropertyModel.findOneAndUpdate(
+      query,
+      { $set: payload },
+      { new: true, runValidators: true }
+    );
+
+    if (!updated) {
+      throw new AppError("Property not found", 404);
+    }
+    logger.info("Property caretaker assigned", { propertyId, caretakerPhone: payload.caretakerPhone });
     return updated;
   }
 }

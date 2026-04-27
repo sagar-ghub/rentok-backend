@@ -3,9 +3,14 @@ import { TenantStatus } from "./tenants.types";
 
 export interface ITenantDocument extends Document {
   fullName: string;
+  fullAddress: string;
+  phone: string;
   propertyId: mongoose.Types.ObjectId;
-  roomNumber: string;
+  roomNumber?: string;
   monthlyRent: number;
+  rentDueDay: number;
+  joinedOn: Date;
+  advanceAmount: number;
   dueAmount: number;
   status: TenantStatus;
   kycVerified: boolean;
@@ -21,9 +26,14 @@ export interface ITenantDocument extends Document {
 const tenantSchema = new Schema<ITenantDocument>(
   {
     fullName: { type: String, required: true, trim: true },
+    fullAddress: { type: String, required: true, trim: true },
+    phone: { type: String, required: true, trim: true },
     propertyId: { type: Schema.Types.ObjectId, ref: "Property", required: true },
-    roomNumber: { type: String, required: true, trim: true },
+    roomNumber: { type: String, trim: true },
     monthlyRent: { type: Number, required: true, min: 0 },
+    rentDueDay: { type: Number, required: true, min: 1, max: 31 },
+    joinedOn: { type: Date, required: true },
+    advanceAmount: { type: Number, default: 0, min: 0 },
     dueAmount: { type: Number, default: 0, min: 0 },
     status: {
       type: String,
@@ -44,5 +54,6 @@ tenantSchema.index({ propertyId: 1 });
 tenantSchema.index({ status: 1 });
 tenantSchema.index({ active: 1 });
 tenantSchema.index({ roomNumber: 1, propertyId: 1 });
+tenantSchema.index({ phone: 1 });
 
 export const TenantModel = mongoose.model<ITenantDocument>("Tenant", tenantSchema);
