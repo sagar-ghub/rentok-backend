@@ -26,10 +26,18 @@ export const errorHandler = (
   res: Response,
   _next: NextFunction
 ): Response => {
+  const normalizedError = err as Error & { statusCode?: number; code?: number | string };
+
   logger.error("Request failed", {
     path: req.originalUrl,
     method: req.method,
-    error: err,
+    params: req.params,
+    query: req.query,
+    body: req.body,
+    errorName: normalizedError.name,
+    errorMessage: normalizedError.message,
+    errorCode: normalizedError.code,
+    stack: normalizedError.stack,
   });
 
   if (err instanceof AppError) {

@@ -40,8 +40,12 @@ class CollectionService {
     }
   }
 
-  async listPayments(month: string) {
-    return PaymentModel.find({ month }).sort({ paidOn: -1 });
+  async listPayments(month?: string) {
+    const query: Record<string, unknown> = {};
+    if (month) {
+      query.month = month;
+    }
+    return PaymentModel.find(query).sort({ paidOn: -1 });
   }
 
   async queueReminders(payload: ReminderInput, userId: string) {

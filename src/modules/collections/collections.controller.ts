@@ -10,7 +10,9 @@ export const collectPayment = asyncHandler(async (req: AuthRequest, res: Respons
 });
 
 export const listPayments = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const payments = await collectionService.listPayments(req.query.month as string);
+  const payments = await collectionService.listPayments(
+    req.query.month as string | undefined
+  );
   return sendSuccess(res, "Payments fetched", { payments });
 });
 

@@ -9,11 +9,16 @@ import {
 
 class MaintenanceService {
   async list(status?: MaintenanceStatus) {
-    const query: Record<string, unknown> = {};
-    if (status) {
-      query.status = status;
+    try {
+      const query: Record<string, unknown> = {};
+      if (status) {
+        query.status = status;
+      }
+      return MaintenanceModel.find(query).sort({ createdAt: -1 });
+    } catch (error) {
+      logger.error("Failed to list maintenance requests", { error, status });
+      throw error;
     }
-    return MaintenanceModel.find(query).sort({ createdAt: -1 });
   }
 
   async create(payload: CreateMaintenanceInput, userId: string) {

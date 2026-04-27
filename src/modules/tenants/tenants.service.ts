@@ -6,14 +6,19 @@ import { CreateTenantInput, UpdateLeaseInput, TenantStatus } from "./tenants.typ
 
 class TenantService {
   async list(filters: { propertyId?: string; status?: TenantStatus }) {
-    const query: Record<string, unknown> = { active: true };
-    if (filters.propertyId) {
-      query.propertyId = filters.propertyId;
+    try {
+      const query: Record<string, unknown> = { active: true };
+      if (filters.propertyId) {
+        query.propertyId = filters.propertyId;
+      }
+      if (filters.status) {
+        query.status = filters.status;
+      }
+      return TenantModel.find(query).sort({ createdAt: -1 });
+    } catch (error) {
+      logger.error("Failed to list tenants", { error, filters });
+      throw error;
     }
-    if (filters.status) {
-      query.status = filters.status;
-    }
-    return TenantModel.find(query).sort({ createdAt: -1 });
   }
 
   async create(payload: CreateTenantInput, userId: string) {

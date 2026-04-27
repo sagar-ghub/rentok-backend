@@ -13,7 +13,10 @@ export const collectPaymentSchema = z.object({
 });
 
 export const paymentFilterSchema = z.object({
-  month: z.string().regex(monthRegex, "month must be YYYY-MM"),
+  month: z
+    .string()
+    .regex(monthRegex, "month must be YYYY-MM")
+    .optional(),
 });
 
 export const reminderSchema = z.object({
