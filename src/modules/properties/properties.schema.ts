@@ -13,4 +13,5 @@ export const updatePropertySchema = createPropertySchema.partial();
 export const assignCaretakerSchema = z.object({
   caretaker: z.string().trim().min(2).optional(),
   caretakerPhone: z.string().trim().min(8).max(20),
+  ownerId: z.string().trim().optional(),
 });

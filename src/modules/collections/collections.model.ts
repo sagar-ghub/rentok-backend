@@ -10,6 +10,7 @@ export interface IPaymentDocument extends Document {
   propertyId: mongoose.Types.ObjectId;
   amount: number;
   dueMonth: string;
+  paidMonth: string;
   month: string;
   paidOn: Date;
   mode: PaymentMode;
@@ -26,6 +27,7 @@ const paymentSchema = new Schema<IPaymentDocument>(
     propertyId: { type: Schema.Types.ObjectId, ref: "Property", required: true },
     amount: { type: Number, required: true, min: 1 },
     dueMonth: { type: String, required: true },
+    paidMonth: { type: String, required: true },
     month: { type: String, required: true },
     paidOn: { type: Date, required: true },
     mode: { type: String, enum: Object.values(PaymentMode), required: true },
@@ -40,6 +42,7 @@ paymentSchema.index({ tenantId: 1 });
 paymentSchema.index({ propertyId: 1 });
 paymentSchema.index({ month: 1 });
 paymentSchema.index({ dueMonth: 1 });
+paymentSchema.index({ paidMonth: 1 });
 
 export interface IReminderDocument extends Document {
   tenantIds: mongoose.Types.ObjectId[];

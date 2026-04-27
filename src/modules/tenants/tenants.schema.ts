@@ -11,6 +11,7 @@ export const createTenantSchema = z.object({
   rentDueDay: z.number().int().min(1).max(31),
   joinedOn: z.coerce.date(),
   advanceAmount: z.number().min(0).optional(),
+  openingDueAmount: z.number().min(0).optional(),
   dueAmount: z.number().min(0).optional(),
   status: z.nativeEnum(TenantStatus).optional(),
   kycVerified: z.boolean().optional(),
@@ -26,6 +27,13 @@ export const updateLeaseSchema = z.object({
 });
 
 export const tenantFilterSchema = z.object({
-  propertyId: z.string().optional(),
-  status: z.nativeEnum(TenantStatus).optional(),
+  propertyId: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().optional()
+  ),
+  status: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.nativeEnum(TenantStatus).optional()
+  ),
+  includeInactive: z.coerce.boolean().optional().default(false),
 });

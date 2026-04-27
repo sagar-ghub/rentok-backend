@@ -9,6 +9,8 @@ export interface IReportDocument extends Document {
   fileName: string;
   downloadUrl: string;
   publicId: string;
+  fileData?: Buffer;
+  mimeType?: string;
   generatedBy: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -23,6 +25,8 @@ const reportSchema = new Schema<IReportDocument>(
     fileName: { type: String, required: true },
     downloadUrl: { type: String, required: true },
     publicId: { type: String, required: true },
+    fileData: { type: Buffer },
+    mimeType: { type: String },
     generatedBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true }

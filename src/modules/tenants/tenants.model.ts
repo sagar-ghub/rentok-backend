@@ -11,6 +11,7 @@ export interface ITenantDocument extends Document {
   rentDueDay: number;
   joinedOn: Date;
   advanceAmount: number;
+  openingDueAmount: number;
   dueAmount: number;
   status: TenantStatus;
   kycVerified: boolean;
@@ -18,6 +19,7 @@ export interface ITenantDocument extends Document {
   leaseEnd?: Date;
   remarks?: string;
   active: boolean;
+  vacatedOn?: Date;
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -34,6 +36,7 @@ const tenantSchema = new Schema<ITenantDocument>(
     rentDueDay: { type: Number, required: true, min: 1, max: 31 },
     joinedOn: { type: Date, required: true },
     advanceAmount: { type: Number, default: 0, min: 0 },
+    openingDueAmount: { type: Number, default: 0, min: 0 },
     dueAmount: { type: Number, default: 0, min: 0 },
     status: {
       type: String,
@@ -45,6 +48,7 @@ const tenantSchema = new Schema<ITenantDocument>(
     leaseEnd: { type: Date },
     remarks: { type: String, trim: true },
     active: { type: Boolean, default: true },
+    vacatedOn: { type: Date },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true }

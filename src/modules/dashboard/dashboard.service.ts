@@ -9,6 +9,7 @@ import { MaintenanceStatus } from "../maintenance/maintenance.types";
 import { PropertyModel } from "../properties/properties.model";
 import { PropertyOccupancyStatus } from "../properties/properties.types";
 import { TenantModel } from "../tenants/tenants.model";
+import { calculateTenantDueAmount } from "../tenants/tenants.due";
 import { TenantStatus } from "../tenants/tenants.types";
 import { DashboardSummary } from "./dashboard.types";
 
@@ -22,10 +23,7 @@ class DashboardService {
     const scopedPropertyIds = await getScopedPropertyIds(userId, role);
     const propertyQuery =
       role === UserRole.ADMIN ? { active: true } : { active: true, _id: { $in: scopedPropertyIds ?? [] } };
-    const tenantQuery =
-      role === UserRole.ADMIN
-        ? { active: true }
-        : { active: true, propertyId: { $in: scopedPropertyIds ?? [] } };
+    const tenantQuery = role === UserRole.ADMIN ? { active: true } : { active: true, propertyId: { $in: scopedPropertyIds ?? [] } };
     const paymentQuery =
       role === UserRole.ADMIN
         ? { paidOn: { $gte: monthStart, $lte: monthEnd } }
@@ -50,18 +48,13 @@ class DashboardService {
 
     const [
       properties,
-      activeTenants,
-      pendingDuesAgg,
+      tenants,
       monthCollectionAgg,
       openMaintenance,
       monthExpensesAgg,
     ] = await Promise.all([
       PropertyModel.find(propertyQuery).lean(),
-      TenantModel.countDocuments({ ...tenantQuery, status: TenantStatus.ACTIVE }),
-      TenantModel.aggregate([
-        { $match: tenantQuery },
-        { $group: { _id: null, total: { $sum: "$dueAmount" } } },
-      ]),
+      TenantModel.find(tenantQuery),
       PaymentModel.aggregate([
         { $match: paymentQuery },
         { $group: { _id: null, total: { $sum: "$amount" } } },
@@ -73,6 +66,44 @@ class DashboardService {
       ]),
     ]);
 
+    const activeTenants = tenants.filter((tenant) => tenant.status === TenantStatus.ACTIVE).length;
+    const tenantIds = tenants.map((tenant) => tenant._id);
+    const paymentsByTenant =
+      tenantIds.length === 0
+        ? []
+        : await PaymentModel.aggregate<{ _id: string; totalPaid: number }>([
+            { $match: { tenantId: { $in: tenantIds }, paidOn: { $lte: now } } },
+            { $group: { _id: "$tenantId", totalPaid: { $sum: "$amount" } } },
+          ]);
+    const paidMap = new Map<string, number>(
+      paymentsByTenant.map((item) => [String(item._id), item.totalPaid ?? 0])
+    );
+
+    let pendingDues = 0;
+    const dueUpdates = tenants
+      .map((tenant) => {
+        const dueAmount = calculateTenantDueAmount(
+          tenant,
+          paidMap.get(String(tenant._id)) ?? 0,
+          tenant.openingDueAmount ?? 0,
+          now
+        );
+        pendingDues += dueAmount;
+        if (dueAmount === tenant.dueAmount) {
+          return null;
+        }
+        return {
+          updateOne: {
+            filter: { _id: tenant._id },
+            update: { $set: { dueAmount } },
+          },
+        };
+      })
+      .filter((value): value is NonNullable<typeof value> => value !== null);
+    if (dueUpdates.length) {
+      await TenantModel.bulkWrite(dueUpdates);
+    }
+
     const occupiedProperties = properties.filter(
       (property) => property.occupancyStatus === PropertyOccupancyStatus.OCCUPIED
     ).length;
@@ -83,7 +114,7 @@ class DashboardService {
       occupiedProperties,
       availableProperties,
       activeTenants,
-      pendingDues: pendingDuesAgg[0]?.total ?? 0,
+      pendingDues,
       monthCollection: monthCollectionAgg[0]?.total ?? 0,
       openMaintenance,
       monthExpenses: monthExpensesAgg[0]?.total ?? 0,

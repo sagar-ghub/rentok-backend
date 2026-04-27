@@ -29,6 +29,7 @@ export const errorHandler = (
   const normalizedError = err as Error & { statusCode?: number; code?: number | string };
 
   logger.error("Request failed", {
+    requestId: res.getHeader("x-request-id"),
     path: req.originalUrl,
     method: req.method,
     params: req.params,

@@ -1,20 +1,26 @@
+import mongoose from "mongoose";
 import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/errorHandler";
 import { UserRole } from "../../types";
 import { assertPropertyAccess, getScopedPropertyIds } from "../auth/accessScope";
+import { PaymentModel } from "../collections/collections.model";
 import { PropertyModel } from "../properties/properties.model";
 import { PropertyOccupancyStatus } from "../properties/properties.types";
-import { TenantModel } from "./tenants.model";
+import {
+  calculateTenantDueAmount,
+  getAccruedDueMonths,
+} from "./tenants.due";
+import { ITenantDocument, TenantModel } from "./tenants.model";
 import { CreateTenantInput, UpdateLeaseInput, TenantStatus } from "./tenants.types";
 
 class TenantService {
   async list(
-    filters: { propertyId?: string; status?: TenantStatus },
+    filters: { propertyId?: string; status?: TenantStatus; includeInactive?: boolean },
     userId: string,
     role: UserRole
   ) {
     try {
-      const query: Record<string, unknown> = { active: true };
+      const query: Record<string, unknown> = filters.includeInactive ? {} : { active: true };
 
       const scopedPropertyIds = await getScopedPropertyIds(userId, role);
       if (role !== UserRole.ADMIN) {
@@ -30,7 +36,9 @@ class TenantService {
       if (filters.status) {
         query.status = filters.status;
       }
-      return TenantModel.find(query).sort({ createdAt: -1 });
+      const tenants = await TenantModel.find(query).sort({ createdAt: -1 });
+      await this.recomputeDueForTenantCollection(tenants);
+      return tenants;
     } catch (error) {
       logger.error("Failed to list tenants", { error, filters });
       throw error;
@@ -48,6 +56,9 @@ class TenantService {
       if (!property) {
         throw new AppError("Property not found", 404);
       }
+      if (payload.joinedOn > new Date()) {
+        throw new AppError("joinedOn cannot be in the future", 400);
+      }
 
       const existingActiveTenant = await TenantModel.findOne({
         propertyId: payload.propertyId,
@@ -62,18 +73,32 @@ class TenantService {
         ...payload,
         status: payload.status ?? TenantStatus.ACTIVE,
         advanceAmount: payload.advanceAmount ?? 0,
-        dueAmount: payload.dueAmount ?? 0,
+        openingDueAmount: payload.openingDueAmount ?? payload.dueAmount ?? 0,
+        dueAmount: 0,
         kycVerified: payload.kycVerified ?? false,
         createdBy: userId,
       });
 
+      const dueAmount = calculateTenantDueAmount(
+        tenant,
+        0,
+        tenant.openingDueAmount
+      );
+      tenant.dueAmount = dueAmount;
+      await tenant.save();
+
       if (tenant.status === TenantStatus.ACTIVE) {
         property.occupancyStatus = PropertyOccupancyStatus.OCCUPIED;
-        property.currentTenantId = tenant._id as never;
+        property.currentTenantId = tenant._id as mongoose.Types.ObjectId;
         await property.save();
       }
 
-      logger.info("Tenant created", { tenantId: tenant._id.toString(), userId });
+      logger.info("Tenant created", {
+        tenantId: tenant._id.toString(),
+        userId,
+        dueAmount: tenant.dueAmount,
+        accruedMonths: getAccruedDueMonths(tenant.joinedOn, tenant.rentDueDay).length,
+      });
       return tenant;
     } catch (error) {
       logger.error("Failed to create tenant", { error, payload, userId });
@@ -87,6 +112,7 @@ class TenantService {
       throw new AppError("Tenant not found", 404);
     }
     await assertPropertyAccess(tenant.propertyId.toString(), userId, role);
+    await this.recomputeDueForTenantCollection([tenant]);
     return tenant;
   }
 
@@ -102,6 +128,7 @@ class TenantService {
       if (!tenant) {
         throw new AppError("Tenant not found", 404);
       }
+      await this.recomputeDueForTenantCollection([tenant]);
       logger.info("Tenant lease updated", { tenantId });
       return tenant;
     } catch (error) {
@@ -114,7 +141,8 @@ class TenantService {
     const tenant = await this.getById(tenantId, userId, role);
 
     tenant.active = false;
-    tenant.status = TenantStatus.INACTIVE;
+    tenant.status = TenantStatus.VACATED;
+    tenant.vacatedOn = new Date();
     await tenant.save();
 
     const property = await PropertyModel.findById(tenant.propertyId);
@@ -125,6 +153,55 @@ class TenantService {
     }
 
     logger.info("Tenant soft deleted", { tenantId });
+  }
+
+  private async recomputeDueForTenantCollection(tenants: ITenantDocument[]) {
+    if (!tenants.length) {
+      return;
+    }
+
+    const now = new Date();
+    const tenantIds = tenants.map((tenant) => new mongoose.Types.ObjectId(String(tenant._id)));
+    const payments = await PaymentModel.aggregate<{ _id: mongoose.Types.ObjectId; totalPaid: number }>([
+      {
+        $match: {
+          tenantId: { $in: tenantIds },
+          paidOn: { $lte: now },
+        },
+      },
+      { $group: { _id: "$tenantId", totalPaid: { $sum: "$amount" } } },
+    ]);
+
+    const paidMap = new Map<string, number>(
+      payments.map((payment) => [String(payment._id), payment.totalPaid ?? 0])
+    );
+
+    const bulkUpdates = tenants
+      .map((tenant) => {
+        const totalPaid = paidMap.get(String(tenant._id)) ?? 0;
+        const dueAmount = calculateTenantDueAmount(
+          tenant,
+          totalPaid,
+          Number(tenant.openingDueAmount ?? 0),
+          now
+        );
+        const currentDue = Number(tenant.dueAmount ?? 0);
+        if (currentDue === dueAmount) {
+          return null;
+        }
+        tenant.dueAmount = dueAmount;
+        return {
+          updateOne: {
+            filter: { _id: tenant._id },
+            update: { $set: { dueAmount } },
+          },
+        };
+      })
+      .filter((value): value is NonNullable<typeof value> => value !== null);
+
+    if (bulkUpdates.length) {
+      await TenantModel.bulkWrite(bulkUpdates);
+    }
   }
 }
 

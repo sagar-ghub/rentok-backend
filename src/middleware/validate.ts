@@ -4,15 +4,17 @@ import { ZodTypeAny } from "zod";
 type Schema = ZodTypeAny;
 type Source = "body" | "query" | "params";
 
-const replaceObjectValues = (target: unknown, source: unknown): void => {
-  if (!target || typeof target !== "object" || !source || typeof source !== "object") {
-    return;
+const assignValidatedSource = (req: Request, source: Source, value: unknown): void => {
+  try {
+    Object.defineProperty(req, source, {
+      value,
+      writable: true,
+      configurable: true,
+      enumerable: true,
+    });
+  } catch {
+    (req as unknown as Record<string, unknown>)[source] = value;
   }
-  const targetRecord = target as Record<string, unknown>;
-  Object.keys(targetRecord).forEach((key) => {
-    delete targetRecord[key];
-  });
-  Object.assign(targetRecord, source as Record<string, unknown>);
 };
 
 export const validate =
@@ -20,12 +22,7 @@ export const validate =
   (req: Request, _res: Response, next: NextFunction): void => {
     try {
       const result = schema.parse(req[source]);
-
-      if (source === "query" || source === "params") {
-        replaceObjectValues(req[source], result);
-      } else {
-        req.body = result;
-      }
+      assignValidatedSource(req, source, result);
       next();
     } catch (error) {
       next(error);

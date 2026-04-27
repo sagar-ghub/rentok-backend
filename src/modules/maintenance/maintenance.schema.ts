@@ -2,7 +2,10 @@ import { z } from "zod";
 import { MaintenancePriority, MaintenanceStatus } from "./maintenance.types";
 
 export const maintenanceFilterSchema = z.object({
-  status: z.nativeEnum(MaintenanceStatus).optional(),
+  status: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.nativeEnum(MaintenanceStatus).optional()
+  ),
 });
 
 export const createMaintenanceSchema = z.object({

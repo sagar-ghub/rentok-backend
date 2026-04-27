@@ -1,7 +1,13 @@
+import bcrypt from "bcryptjs";
+import mongoose from "mongoose";
 import { logger } from "../../config/logger";
+import { env } from "../../config/env";
 import { AppError } from "../../middleware/errorHandler";
 import { UserRole } from "../../types";
 import { scopedPropertyQuery } from "../auth/accessScope";
+import { UserModel } from "../auth/auth.model";
+import { TenantModel } from "../tenants/tenants.model";
+import { TenantStatus } from "../tenants/tenants.types";
 import { PropertyModel } from "./properties.model";
 import { CreatePropertyInput, UpdatePropertyInput } from "./properties.types";
 
@@ -77,6 +83,14 @@ class PropertyService {
 
     const query =
       role === UserRole.ADMIN ? { _id: propertyId } : { _id: propertyId, createdBy: userId };
+    const activeTenant = await TenantModel.findOne({
+      propertyId,
+      active: true,
+      status: TenantStatus.ACTIVE,
+    }).select("_id");
+    if (activeTenant) {
+      throw new AppError("Cannot delete occupied property. Remove tenant first.", 400);
+    }
     const updated = await PropertyModel.findOneAndUpdate(
       query,
       { $set: { active: false } },
@@ -91,7 +105,7 @@ class PropertyService {
 
   async assignCaretaker(
     propertyId: string,
-    payload: { caretaker?: string; caretakerPhone: string },
+    payload: { caretaker?: string; caretakerPhone: string; ownerId?: string },
     userId: string,
     role: UserRole
   ) {
@@ -99,19 +113,84 @@ class PropertyService {
       throw new AppError("Caretaker cannot assign caretaker details", 403);
     }
 
-    const query =
-      role === UserRole.ADMIN ? { _id: propertyId } : { _id: propertyId, createdBy: userId };
-    const updated = await PropertyModel.findOneAndUpdate(
-      query,
-      { $set: payload },
-      { new: true, runValidators: true }
-    );
-
-    if (!updated) {
+    const query = role === UserRole.ADMIN ? { _id: propertyId } : { _id: propertyId, createdBy: userId };
+    const property = await PropertyModel.findOne(query);
+    if (!property) {
       throw new AppError("Property not found", 404);
     }
-    logger.info("Property caretaker assigned", { propertyId, caretakerPhone: payload.caretakerPhone });
-    return updated;
+
+    const ownerId = role === UserRole.ADMIN ? payload.ownerId ?? String(property.createdBy) : userId;
+    const normalizedPhone = payload.caretakerPhone.trim();
+    let caretakerUser = await UserModel.findOne({ phone: normalizedPhone, active: true });
+    let onboarding:
+      | {
+          accountCreated: boolean;
+          phone: string;
+          tempPassword?: string;
+        }
+      | undefined;
+
+    if (caretakerUser) {
+      if (caretakerUser.role !== UserRole.CARETAKER) {
+        throw new AppError("Phone belongs to a non-caretaker user", 400);
+      }
+      if (caretakerUser.ownerId && String(caretakerUser.ownerId) !== ownerId) {
+        throw new AppError("Caretaker belongs to another owner", 403);
+      }
+    } else {
+      const tempPassword = env.CARETAKER_TEMP_PASSWORD;
+      const hashedPassword = await bcrypt.hash(tempPassword, 10);
+      caretakerUser = await UserModel.create({
+        name: payload.caretaker?.trim() || `Caretaker ${normalizedPhone}`,
+        phone: normalizedPhone,
+        password: hashedPassword,
+        role: UserRole.CARETAKER,
+        ownerId: new mongoose.Types.ObjectId(ownerId),
+        managedPropertyIds: [property._id],
+      });
+      logger.info("Caretaker account auto-created from phone", {
+        caretakerUserId: caretakerUser._id.toString(),
+        ownerId,
+        propertyId,
+      });
+      onboarding = {
+        accountCreated: true,
+        phone: normalizedPhone,
+        tempPassword,
+      };
+    }
+
+    const mappedPropertyIds = new Set(
+      (caretakerUser.managedPropertyIds ?? []).map((id) => String(id))
+    );
+    mappedPropertyIds.add(String(property._id));
+    caretakerUser.managedPropertyIds = [...mappedPropertyIds].map(
+      (id) => new mongoose.Types.ObjectId(id)
+    );
+    caretakerUser.ownerId = caretakerUser.ownerId ?? new mongoose.Types.ObjectId(ownerId);
+    await caretakerUser.save();
+
+    const propertyCaretakers = new Set((property.caretakerUserIds ?? []).map((id) => String(id)));
+    propertyCaretakers.add(caretakerUser._id.toString());
+
+    property.caretaker = payload.caretaker?.trim() || caretakerUser.name;
+    property.caretakerPhone = normalizedPhone;
+    property.caretakerUserIds = [...propertyCaretakers].map((id) => new mongoose.Types.ObjectId(id));
+    await property.save();
+
+    logger.info("Property caretaker assigned", {
+      propertyId,
+      caretakerPhone: payload.caretakerPhone,
+      caretakerUserId: caretakerUser._id.toString(),
+    });
+
+    if (!onboarding) {
+      onboarding = {
+        accountCreated: false,
+        phone: normalizedPhone,
+      };
+    }
+    return { property, onboarding };
   }
 }
 

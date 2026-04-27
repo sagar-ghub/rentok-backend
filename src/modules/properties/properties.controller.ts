@@ -35,13 +35,13 @@ export const updateProperty = asyncHandler(async (req: AuthRequest, res: Respons
 
 export const assignPropertyCaretaker = asyncHandler(
   async (req: AuthRequest, res: Response) => {
-    const property = await propertyService.assignCaretaker(
+    const result = await propertyService.assignCaretaker(
       String(req.params.id),
       req.body,
       req.user!.userId,
       req.user!.role
     );
-    return sendSuccess(res, "Property caretaker updated", { property });
+    return sendSuccess(res, "Property caretaker updated", result);
   }
 );
 

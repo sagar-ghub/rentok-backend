@@ -4,6 +4,7 @@ import { AppError } from "../../middleware/errorHandler";
 import { UserRole } from "../../types";
 import { assertPropertyAccess, getScopedPropertyIds } from "../auth/accessScope";
 import { TenantModel } from "../tenants/tenants.model";
+import { calculateAndPersistTenantDue } from "../tenants/tenants.due";
 import { PaymentModel, ReminderModel } from "./collections.model";
 import { CollectPaymentInput, ReminderInput } from "./collections.types";
 
@@ -16,27 +17,42 @@ class CollectionService {
       }
       await assertPropertyAccess(tenant.propertyId.toString(), userId, role);
 
-      const receiptNo = `RCT-${payload.dueMonth}-${uuid().slice(0, 8).toUpperCase()}`;
-      const month = payload.dueMonth;
+      const paidOn = payload.paidOn instanceof Date ? payload.paidOn : new Date(payload.paidOn);
+      const paidMonth = paidOn.toISOString().slice(0, 7);
+      const dueMonth = payload.dueMonth ?? paidOn.toISOString().slice(0, 7);
+      const receiptNo = `RCT-${dueMonth}-${uuid().slice(0, 8).toUpperCase()}`;
+      const month = paidMonth;
 
       const payment = await PaymentModel.create({
         ...payload,
+        dueMonth,
+        paidMonth,
+        paidOn,
         month,
         propertyId: tenant.propertyId,
         receiptNo,
         createdBy: userId,
       });
 
-      tenant.dueAmount = Math.max(0, tenant.dueAmount - payload.amount);
-      await tenant.save();
+      const dueAmount = await calculateAndPersistTenantDue(tenant, tenant.openingDueAmount);
 
       logger.info("Payment recorded", {
         tenantId: tenant._id.toString(),
         amount: payload.amount,
         receiptNo,
+        dueAmount,
       });
 
-      return payment;
+      return {
+        payment,
+        receipt: {
+          receiptNo,
+          tenantName: tenant.fullName,
+          amount: payload.amount,
+          paidOn: paidOn.toISOString(),
+          balanceDue: dueAmount,
+        },
+      };
     } catch (error) {
       logger.error("Failed to record payment", { error, payload, userId });
       throw error;
@@ -46,7 +62,7 @@ class CollectionService {
   async listPayments(month: string | undefined, userId: string, role: UserRole) {
     const query: Record<string, unknown> = {};
     if (month) {
-      query.month = month;
+      query.$or = [{ month }, { dueMonth: month }, { paidMonth: month }];
     }
     const scopedPropertyIds = await getScopedPropertyIds(userId, role);
     if (role !== UserRole.ADMIN) {

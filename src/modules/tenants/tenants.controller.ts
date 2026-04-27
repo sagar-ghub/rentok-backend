@@ -5,9 +5,15 @@ import { sendSuccess } from "../../utils/response";
 import { tenantService } from "./tenants.service";
 
 export const listTenants = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const includeInactiveRaw = req.query.includeInactive;
+  const includeInactive =
+    includeInactiveRaw === "true" ||
+    includeInactiveRaw === "1";
+
   const tenants = await tenantService.list({
       propertyId: req.query.propertyId as string | undefined,
       status: req.query.status as never,
+      includeInactive,
     },
     req.user!.userId,
     req.user!.role
@@ -43,5 +49,5 @@ export const updateTenantLease = asyncHandler(
 
 export const deleteTenant = asyncHandler(async (req: AuthRequest, res: Response) => {
   await tenantService.softDelete(String(req.params.tenantId), req.user!.userId, req.user!.role);
-  return sendSuccess(res, "Tenant deleted");
+  return sendSuccess(res, "Tenant removed from property");
 });

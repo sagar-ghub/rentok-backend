@@ -8,3 +8,17 @@ export const generateReport = asyncHandler(async (req: AuthRequest, res: Respons
   const report = await reportService.generate(req.body, req.user!.userId);
   return sendSuccess(res, "Report generated", report, 201);
 });
+
+export const downloadGeneratedReport = asyncHandler(
+  async (req: AuthRequest, res: Response) => {
+    const file = await reportService.getDownloadFile(
+      String(req.params.reportId),
+      req.user!.userId,
+      req.user!.role
+    );
+
+    res.setHeader("Content-Type", file.mimeType);
+    res.setHeader("Content-Disposition", `attachment; filename=\"${file.fileName}\"`);
+    return res.status(200).send(file.fileData);
+  }
+);

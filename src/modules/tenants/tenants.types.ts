@@ -16,6 +16,7 @@ export interface ITenant {
   rentDueDay: number;
   joinedOn: Date;
   advanceAmount: number;
+  openingDueAmount: number;
   dueAmount: number;
   status: TenantStatus;
   kycVerified: boolean;
@@ -23,6 +24,7 @@ export interface ITenant {
   leaseEnd?: Date;
   remarks?: string;
   active: boolean;
+  vacatedOn?: Date;
 }
 
 export interface CreateTenantInput {
@@ -35,6 +37,7 @@ export interface CreateTenantInput {
   rentDueDay: number;
   joinedOn: Date;
   advanceAmount?: number;
+  openingDueAmount?: number;
   dueAmount?: number;
   status?: TenantStatus;
   kycVerified?: boolean;

@@ -6,17 +6,24 @@ const monthRegex = /^\d{4}-\d{2}$/;
 export const collectPaymentSchema = z.object({
   tenantId: z.string().min(1),
   amount: z.number().positive(),
-  dueMonth: z.string().regex(monthRegex, "dueMonth must be YYYY-MM"),
+  dueMonth: z
+    .preprocess(
+      (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+      z.string().regex(monthRegex, "dueMonth must be YYYY-MM").optional()
+    ),
   paidOn: z.coerce.date(),
   mode: z.nativeEnum(PaymentMode),
   utr: z.string().trim().optional(),
 });
 
 export const paymentFilterSchema = z.object({
-  month: z
-    .string()
-    .regex(monthRegex, "month must be YYYY-MM")
-    .optional(),
+  month: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z
+      .string()
+      .regex(monthRegex, "month must be YYYY-MM")
+      .optional()
+  ),
 });
 
 export const reminderSchema = z.object({

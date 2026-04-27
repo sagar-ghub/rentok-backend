@@ -5,12 +5,12 @@ import { sendSuccess } from "../../utils/response";
 import { collectionService } from "./collections.service";
 
 export const collectPayment = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const payment = await collectionService.collectPayment(
+  const result = await collectionService.collectPayment(
     req.body,
     req.user!.userId,
     req.user!.role
   );
-  return sendSuccess(res, "Payment recorded", { payment }, 201);
+  return sendSuccess(res, "Payment recorded", result, 201);
 });
 
 export const listPayments = asyncHandler(async (req: AuthRequest, res: Response) => {

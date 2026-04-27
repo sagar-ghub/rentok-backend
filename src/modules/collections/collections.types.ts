@@ -21,7 +21,7 @@ export enum ReminderStatus {
 export interface CollectPaymentInput {
   tenantId: string;
   amount: number;
-  dueMonth: string;
+  dueMonth?: string;
   paidOn: Date;
   mode: PaymentMode;
   utr?: string;
