@@ -63,6 +63,8 @@ Notes:
 | POST | `/auth/login` | No |
 | POST | `/auth/refresh` | No |
 | POST | `/auth/logout` | No |
+| POST | `/auth/forgot-password` | No |
+| POST | `/auth/reset-password` | No |
 | GET | `/dashboard/summary` | Yes |
 | GET | `/properties` | Yes |
 | POST | `/properties` | Yes |
@@ -156,6 +158,28 @@ Notes:
 - Success `200`:
 ```json
 { "success": true, "message": "Logged out successfully" }
+```
+
+### POST `/auth/forgot-password`
+- Auth: No
+- Body:
+```json
+{ "phone": "string" }
+```
+- Success `200`:
+```json
+{ "success": true, "message": "Password reset code sent", "resetToken": "string (OTP)" }
+```
+
+### POST `/auth/reset-password`
+- Auth: No
+- Body:
+```json
+{ "token": "string", "newPassword": "string" }
+```
+- Success `200`:
+```json
+{ "success": true, "message": "Password reset successful" }
 ```
 
 ## 2) Dashboard

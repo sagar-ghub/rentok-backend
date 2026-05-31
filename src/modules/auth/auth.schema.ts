@@ -27,3 +27,12 @@ export const refreshSchema = z.object({
 export const logoutSchema = z.object({
   refreshToken: z.string().min(1, "refreshToken is required"),
 });
+
+export const forgotPasswordSchema = z.object({
+  phone: phoneSchema,
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(1, "Reset token is required"),
+  newPassword: z.string().min(6, "Password must be at least 6 chars"),
+});

@@ -9,6 +9,7 @@ import {
   RefreshTokenModel,
   UserModel,
 } from "./auth.model";
+import { PasswordResetModel } from "./passwordReset.model";
 import { AuthPayload, LoginInput, RegisterInput } from "./auth.types";
 
 class AuthService {
@@ -170,6 +171,76 @@ class AuthService {
       logger.info("Refresh token revoked", { tokenId: updated._id.toString() });
     } catch (error) {
       logger.error("Failed to logout", { error });
+      throw error;
+    }
+  }
+
+  async requestPasswordReset(phone: string): Promise<string> {
+    try {
+      const user = await UserModel.findOne({ phone, active: true });
+      if (!user) {
+        throw new AppError("User with this phone number not found", 404);
+      }
+
+      // Invalidate any existing tokens for this user
+      await PasswordResetModel.updateMany(
+        { userId: user._id, isUsed: false },
+        { isUsed: true }
+      );
+
+      // Hardcoded OTP for development as requested
+      const resetToken = "1234";
+      const resetExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+
+      await PasswordResetModel.create({
+        userId: user._id,
+        token: resetToken,
+        expiresAt: resetExpires,
+      });
+
+      // In a real app, send SMS here. For now, log it.
+      logger.info("Password reset requested", { phone, resetToken });
+
+      return resetToken;
+    } catch (error) {
+      logger.error("Failed to request password reset", { error, phone });
+      throw error;
+    }
+  }
+
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    try {
+      const resetDoc = await PasswordResetModel.findOne({
+        token,
+        expiresAt: { $gt: new Date() },
+        isUsed: false,
+      });
+
+      if (!resetDoc) {
+        throw new AppError("Invalid or expired reset token", 400);
+      }
+
+      const user = await UserModel.findById(resetDoc.userId);
+      if (!user || !user.active) {
+        throw new AppError("User no longer active", 400);
+      }
+
+      user.password = await bcrypt.hash(newPassword, 10);
+      await user.save();
+
+      // Mark token as used
+      resetDoc.isUsed = true;
+      await resetDoc.save();
+
+      // Revoke all existing refresh tokens for security
+      await RefreshTokenModel.updateMany(
+        { userId: user._id, isRevoked: false },
+        { isRevoked: true }
+      );
+
+      logger.info("Password reset successful", { userId: user._id.toString() });
+    } catch (error) {
+      logger.error("Failed to reset password", { error });
       throw error;
     }
   }

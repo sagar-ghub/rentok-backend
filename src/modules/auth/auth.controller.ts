@@ -26,3 +26,13 @@ export const logout = asyncHandler(async (req: Request, res: Response) => {
   await authService.logout(req.body.refreshToken);
   return sendSuccess(res, "Logged out successfully");
 });
+
+export const forgotPassword = asyncHandler(async (req: Request, res: Response) => {
+  const resetToken = await authService.requestPasswordReset(req.body.phone);
+  return sendSuccess(res, "Password reset code sent", { resetToken });
+});
+
+export const resetPassword = asyncHandler(async (req: Request, res: Response) => {
+  await authService.resetPassword(req.body.token, req.body.newPassword);
+  return sendSuccess(res, "Password reset successful");
+});
