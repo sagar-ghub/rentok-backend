@@ -14,11 +14,15 @@ export const collectPayment = asyncHandler(async (req: AuthRequest, res: Respons
 });
 
 export const listPayments = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const tenantId = req.query.tenantId as string | undefined;
-  const month = req.query.month as string | undefined;
-  const payments = tenantId
-    ? await collectionService.listTenantPayments(tenantId, month, req.user!.userId, req.user!.role)
-    : await collectionService.listPayments(month, req.user!.userId, req.user!.role);
+  const payments = await collectionService.listPayments(
+    {
+      tenantId: req.query.tenantId as string | undefined,
+      propertyId: req.query.propertyId as string | undefined,
+      month: req.query.month as string | undefined,
+    },
+    req.user!.userId,
+    req.user!.role
+  );
   return sendSuccess(res, "Payments fetched", { payments });
 });
 

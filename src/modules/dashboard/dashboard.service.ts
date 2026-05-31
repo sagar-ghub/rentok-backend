@@ -45,6 +45,14 @@ class DashboardService {
             status: { $in: [MaintenanceStatus.OPEN, MaintenanceStatus.IN_PROGRESS] },
             propertyId: { $in: scopedPropertyIds ?? [] },
           };
+    const maintenanceExpenseQuery =
+      role === UserRole.ADMIN
+        ? { servicedOn: { $gte: monthStart, $lte: monthEnd }, status: MaintenanceStatus.RESOLVED }
+        : {
+            servicedOn: { $gte: monthStart, $lte: monthEnd },
+            status: MaintenanceStatus.RESOLVED,
+            propertyId: { $in: scopedPropertyIds ?? [] },
+          };
 
     const [
       properties,
@@ -52,6 +60,7 @@ class DashboardService {
       monthCollectionAgg,
       openMaintenance,
       monthExpensesAgg,
+      monthMaintenanceExpensesAgg,
     ] = await Promise.all([
       PropertyModel.find(propertyQuery).lean(),
       TenantModel.find(tenantQuery),
@@ -63,6 +72,15 @@ class DashboardService {
       ExpenseModel.aggregate([
         { $match: expenseQuery },
         { $group: { _id: null, total: { $sum: "$amount" } } },
+      ]),
+      MaintenanceModel.aggregate([
+        { $match: maintenanceExpenseQuery },
+        {
+          $group: {
+            _id: null,
+            total: { $sum: { $ifNull: ["$actualCost", "$estimatedCost"] } },
+          },
+        },
       ]),
     ]);
 
@@ -117,7 +135,7 @@ class DashboardService {
       pendingDues,
       monthCollection: monthCollectionAgg[0]?.total ?? 0,
       openMaintenance,
-      monthExpenses: monthExpensesAgg[0]?.total ?? 0,
+      monthExpenses: (monthExpensesAgg[0]?.total ?? 0) + (monthMaintenanceExpensesAgg[0]?.total ?? 0),
     };
 
     await DashboardSnapshotModel.create({

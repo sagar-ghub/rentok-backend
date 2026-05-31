@@ -28,6 +28,10 @@ export const paymentFilterSchema = z.object({
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().optional()
   ),
+  propertyId: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().optional()
+  ),
 });
 
 export const reminderSchema = z.object({

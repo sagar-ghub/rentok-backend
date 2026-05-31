@@ -10,6 +10,7 @@ export interface IMaintenanceDocument extends Document {
   priority: MaintenancePriority;
   status: MaintenanceStatus;
   serviceProvider?: string;
+  servicedOn: Date;
   estimatedCost?: number;
   actualCost?: number;
   createdBy: mongoose.Types.ObjectId;
@@ -35,6 +36,7 @@ const maintenanceSchema = new Schema<IMaintenanceDocument>(
       default: MaintenanceStatus.OPEN,
     },
     serviceProvider: { type: String, trim: true },
+    servicedOn: { type: Date, required: true, default: Date.now },
     estimatedCost: { type: Number, min: 0 },
     actualCost: { type: Number, min: 0 },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
@@ -45,6 +47,7 @@ const maintenanceSchema = new Schema<IMaintenanceDocument>(
 maintenanceSchema.index({ status: 1 });
 maintenanceSchema.index({ propertyId: 1 });
 maintenanceSchema.index({ tenantId: 1 });
+maintenanceSchema.index({ servicedOn: -1 });
 
 export const MaintenanceModel = mongoose.model<IMaintenanceDocument>(
   "MaintenanceRequest",

@@ -8,6 +8,7 @@ export const listMaintenanceRequests = asyncHandler(
   async (req: AuthRequest, res: Response) => {
     const requests = await maintenanceService.list(
       req.query.status as never,
+      req.query.month as string | undefined,
       req.user!.userId,
       req.user!.role
     );

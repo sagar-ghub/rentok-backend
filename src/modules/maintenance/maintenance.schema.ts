@@ -6,6 +6,10 @@ export const maintenanceFilterSchema = z.object({
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.nativeEnum(MaintenanceStatus).optional()
   ),
+  month: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().regex(/^\d{4}-\d{2}$/, "month must be YYYY-MM").optional()
+  ),
 });
 
 export const createMaintenanceSchema = z.object({
@@ -15,6 +19,8 @@ export const createMaintenanceSchema = z.object({
   title: z.string().min(3),
   description: z.string().optional(),
   priority: z.nativeEnum(MaintenancePriority),
+  serviceProvider: z.string().trim().optional(),
+  servicedOn: z.coerce.date().optional(),
   estimatedCost: z.number().min(0).optional(),
 });
 

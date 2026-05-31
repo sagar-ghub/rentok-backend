@@ -10,19 +10,30 @@ import {
 } from "./maintenance.types";
 
 class MaintenanceService {
-  async list(status: MaintenanceStatus | undefined, userId: string, role: UserRole) {
+  private getMonthRange(month: string) {
+    const [year, monthNumber] = month.split("-").map(Number);
+    const from = new Date(Date.UTC(year ?? 1970, (monthNumber ?? 1) - 1, 1));
+    const to = new Date(Date.UTC(year ?? 1970, monthNumber ?? 1, 1));
+    return { from, to };
+  }
+
+  async list(status: MaintenanceStatus | undefined, month: string | undefined, userId: string, role: UserRole) {
     try {
       const query: Record<string, unknown> = {};
       if (status) {
         query.status = status;
       }
+      if (month) {
+        const range = this.getMonthRange(month);
+        query.servicedOn = { $gte: range.from, $lt: range.to };
+      }
       const scopedPropertyIds = await getScopedPropertyIds(userId, role);
       if (role !== UserRole.ADMIN) {
         query.propertyId = { $in: scopedPropertyIds ?? [] };
       }
-      return MaintenanceModel.find(query).sort({ createdAt: -1 });
+      return MaintenanceModel.find(query).sort({ servicedOn: -1, createdAt: -1 });
     } catch (error) {
-      logger.error("Failed to list maintenance requests", { error, status });
+      logger.error("Failed to list maintenance requests", { error, status, month });
       throw error;
     }
   }
@@ -32,6 +43,7 @@ class MaintenanceService {
       await assertPropertyAccess(payload.propertyId, userId, role);
       const request = await MaintenanceModel.create({
         ...payload,
+        servicedOn: payload.servicedOn ?? new Date(),
         createdBy: userId,
       });
       logger.info("Maintenance request created", { requestId: request._id.toString() });

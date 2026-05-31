@@ -42,3 +42,9 @@ export interface UpdatePaymentInput {
   utr?: string;
   notes?: string;
 }
+
+export interface PaymentListFilters {
+  month?: string;
+  tenantId?: string;
+  propertyId?: string;
+}

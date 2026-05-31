@@ -10,7 +10,13 @@ import {
   UserModel,
 } from "./auth.model";
 import { PasswordResetModel } from "./passwordReset.model";
-import { AuthPayload, LoginInput, RegisterInput } from "./auth.types";
+import {
+  AuthPayload,
+  ChangePasswordInput,
+  LoginInput,
+  RegisterInput,
+  UpdateProfileInput,
+} from "./auth.types";
 
 class AuthService {
   private normalizeStoredRole(role: string): UserRole {
@@ -171,6 +177,80 @@ class AuthService {
       logger.info("Refresh token revoked", { tokenId: updated._id.toString() });
     } catch (error) {
       logger.error("Failed to logout", { error });
+      throw error;
+    }
+  }
+
+  async getProfile(userId: string) {
+    try {
+      const user = await UserModel.findOne({ _id: userId, active: true }).select("_id name phone role");
+      if (!user) {
+        throw new AppError("User not found", 404);
+      }
+
+      return {
+        id: user._id.toString(),
+        name: user.name,
+        phone: user.phone,
+        role: this.normalizeStoredRole(user.role),
+      };
+    } catch (error) {
+      logger.error("Failed to fetch profile", { error, userId });
+      throw error;
+    }
+  }
+
+  async updateProfile(userId: string, payload: UpdateProfileInput) {
+    try {
+      const existingPhone = await UserModel.findOne({
+        phone: payload.phone,
+        _id: { $ne: userId },
+      }).select("_id");
+      if (existingPhone) {
+        throw new AppError("Phone already registered", 409);
+      }
+
+      const user = await UserModel.findOneAndUpdate(
+        { _id: userId, active: true },
+        { $set: { name: payload.name.trim(), phone: payload.phone.trim() } },
+        { new: true, runValidators: true }
+      ).select("_id name phone role");
+
+      if (!user) {
+        throw new AppError("User not found", 404);
+      }
+
+      logger.info("Profile updated", { userId });
+      return {
+        id: user._id.toString(),
+        name: user.name,
+        phone: user.phone,
+        role: this.normalizeStoredRole(user.role),
+      };
+    } catch (error) {
+      logger.error("Failed to update profile", { error, userId, payload });
+      throw error;
+    }
+  }
+
+  async changePassword(userId: string, payload: ChangePasswordInput): Promise<void> {
+    try {
+      const user = await UserModel.findOne({ _id: userId, active: true });
+      if (!user) {
+        throw new AppError("User not found", 404);
+      }
+
+      const isCurrentPasswordValid = await bcrypt.compare(payload.currentPassword, user.password);
+      if (!isCurrentPasswordValid) {
+        throw new AppError("Current password is incorrect", 400);
+      }
+
+      user.password = await bcrypt.hash(payload.newPassword, 10);
+      await user.save();
+
+      logger.info("Password changed", { userId });
+    } catch (error) {
+      logger.error("Failed to change password", { error, userId });
       throw error;
     }
   }

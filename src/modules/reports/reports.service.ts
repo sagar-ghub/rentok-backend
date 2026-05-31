@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { v2 as cloudinary } from "cloudinary";
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
@@ -7,6 +8,7 @@ import { PaymentModel } from "../collections/collections.model";
 import { ExpenseModel } from "../expenses/expenses.model";
 import { MaintenanceModel } from "../maintenance/maintenance.model";
 import { TenantModel } from "../tenants/tenants.model";
+import { reportGenerator } from "./reports.generator";
 import { ReportModel } from "./reports.model";
 import { GenerateReportInput, ReportFormat, ReportType } from "./reports.types";
 
@@ -38,7 +40,7 @@ class ReportService {
         }).lean();
       case ReportType.COMPLAINT:
         return MaintenanceModel.find({
-          createdAt: { $gte: payload.from, $lte: payload.to },
+          servicedOn: { $gte: payload.from, $lte: payload.to },
         }).lean();
       case ReportType.TENANT:
         return TenantModel.find({
@@ -59,26 +61,11 @@ class ReportService {
     }
   }
 
-  private buildReportBuffer(payload: GenerateReportInput, rows: unknown[]): Buffer {
-    const serialized = JSON.stringify(
-      {
-        reportType: payload.reportType,
-        from: payload.from.toISOString(),
-        to: payload.to.toISOString(),
-        generatedAt: new Date().toISOString(),
-        rows,
-      },
-      null,
-      2
-    );
-    return Buffer.from(serialized);
-  }
-
   async generate(payload: GenerateReportInput, userId: string) {
     try {
       const rows = await this.getData(payload);
       const fileName = `${payload.reportType}-${Date.now()}.${payload.format}`;
-      const buffer = this.buildReportBuffer(payload, rows);
+      const buffer = reportGenerator.build(payload, rows);
       const mimeType = this.getMimeType(payload.format);
 
       let report = await ReportModel.create({
@@ -137,7 +124,9 @@ class ReportService {
       }
 
       if (!report.downloadUrl) {
-        report.downloadUrl = `/api/v1/reports/${report._id.toString()}/download`;
+        const downloadToken = randomUUID();
+        report.downloadToken = downloadToken;
+        report.downloadUrl = `/api/v1/reports/${report._id.toString()}/download?token=${downloadToken}`;
         report.publicId = `local-${report._id.toString()}`;
         await report.save();
       }
@@ -167,6 +156,30 @@ class ReportService {
     }
     if (role !== UserRole.ADMIN && String(report.generatedBy) !== userId) {
       throw new AppError("Forbidden to access this report", 403);
+    }
+    if (!report.fileData || report.fileData.length === 0) {
+      throw new AppError("Report file is stored externally and cannot be downloaded from API", 400);
+    }
+
+    return {
+      fileName: report.fileName,
+      mimeType: report.mimeType || "application/octet-stream",
+      fileData: report.fileData,
+    };
+  }
+
+  async getDownloadFileByToken(reportId: string, token: string | undefined) {
+    if (!token) {
+      throw new AppError("Download token is required", 401);
+    }
+
+    const report = await ReportModel.findOne({
+      _id: reportId,
+      downloadToken: token,
+    }).select("fileName mimeType fileData");
+
+    if (!report) {
+      throw new AppError("Report not found", 404);
     }
     if (!report.fileData || report.fileData.length === 0) {
       throw new AppError("Report file is stored externally and cannot be downloaded from API", 400);

@@ -8,6 +8,7 @@ import { calculateAndPersistTenantDue } from "../tenants/tenants.due";
 import { PaymentModel, ReminderModel } from "./collections.model";
 import {
   CollectPaymentInput,
+  PaymentListFilters,
   ReminderInput,
   UpdatePaymentInput,
 } from "./collections.types";
@@ -63,34 +64,30 @@ class CollectionService {
     }
   }
 
-  async listPayments(month: string | undefined, userId: string, role: UserRole) {
+  async listPayments(filters: PaymentListFilters, userId: string, role: UserRole) {
     const query: Record<string, unknown> = {};
-    if (month) {
-      query.$or = [{ month }, { dueMonth: month }, { paidMonth: month }];
-    }
     const scopedPropertyIds = await getScopedPropertyIds(userId, role);
-    if (role !== UserRole.ADMIN) {
+
+    if (filters.tenantId) {
+      const tenant = await TenantModel.findOne({ _id: filters.tenantId }).select("propertyId");
+      if (!tenant) {
+        throw new AppError("Tenant not found", 404);
+      }
+      await assertPropertyAccess(tenant.propertyId.toString(), userId, role);
+      query.tenantId = filters.tenantId;
+    }
+
+    if (filters.propertyId) {
+      await assertPropertyAccess(filters.propertyId, userId, role);
+      query.propertyId = filters.propertyId;
+    } else if (role !== UserRole.ADMIN) {
       query.propertyId = { $in: scopedPropertyIds ?? [] };
     }
-    return PaymentModel.find(query).sort({ paidOn: -1 });
-  }
 
-  async listTenantPayments(
-    tenantId: string,
-    month: string | undefined,
-    userId: string,
-    role: UserRole
-  ) {
-    const tenant = await TenantModel.findOne({ _id: tenantId }).select("propertyId");
-    if (!tenant) {
-      throw new AppError("Tenant not found", 404);
+    if (filters.month) {
+      query.$or = [{ month: filters.month }, { dueMonth: filters.month }, { paidMonth: filters.month }];
     }
-    await assertPropertyAccess(tenant.propertyId.toString(), userId, role);
 
-    const query: Record<string, unknown> = { tenantId };
-    if (month) {
-      query.$or = [{ month }, { dueMonth: month }, { paidMonth: month }];
-    }
     return PaymentModel.find(query).sort({ paidOn: -1 });
   }
 

@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { AuthRequest } from "../../types";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { sendSuccess } from "../../utils/response";
 import { authService } from "./auth.service";
@@ -25,6 +26,21 @@ export const refresh = asyncHandler(async (req: Request, res: Response) => {
 export const logout = asyncHandler(async (req: Request, res: Response) => {
   await authService.logout(req.body.refreshToken);
   return sendSuccess(res, "Logged out successfully");
+});
+
+export const getMe = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const user = await authService.getProfile(req.user!.userId);
+  return sendSuccess(res, "Profile fetched", { user });
+});
+
+export const updateMe = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const user = await authService.updateProfile(req.user!.userId, req.body);
+  return sendSuccess(res, "Profile updated", { user });
+});
+
+export const changePassword = asyncHandler(async (req: AuthRequest, res: Response) => {
+  await authService.changePassword(req.user!.userId, req.body);
+  return sendSuccess(res, "Password updated");
 });
 
 export const forgotPassword = asyncHandler(async (req: Request, res: Response) => {
