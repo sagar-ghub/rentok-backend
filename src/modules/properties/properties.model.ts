@@ -1,14 +1,22 @@
 import mongoose, { Document, Schema } from "mongoose";
-import { PropertyOccupancyStatus } from "./properties.types";
+import { FlatSize, PropertyOccupancyStatus, PropertyType } from "./properties.types";
 
 export interface IPropertyDocument extends Document {
   name: string;
   address: string;
+  type?: PropertyType;
+  location?: string;
+  floors?: number;
+  rooms?: number;
+  flatSize?: FlatSize;
+  amenities?: string;
   caretaker?: string;
   caretakerPhone?: string;
   occupancyStatus: PropertyOccupancyStatus;
   currentTenantId?: mongoose.Types.ObjectId;
   caretakerUserIds: mongoose.Types.ObjectId[];
+  totalBeds?: number;
+  occupiedBeds?: number;
   active: boolean;
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
@@ -19,6 +27,16 @@ const propertySchema = new Schema<IPropertyDocument>(
   {
     name: { type: String, required: true, trim: true },
     address: { type: String, required: true, trim: true },
+    type: {
+      type: String,
+      enum: Object.values(PropertyType),
+      default: PropertyType.HOSTELS,
+    },
+    location: { type: String, trim: true },
+    floors: { type: Number, min: 0 },
+    rooms: { type: Number, min: 0 },
+    flatSize: { type: String, enum: Object.values(FlatSize) },
+    amenities: { type: String, trim: true },
     caretaker: { type: String, trim: true },
     caretakerPhone: { type: String, trim: true },
     occupancyStatus: {
@@ -27,6 +45,8 @@ const propertySchema = new Schema<IPropertyDocument>(
       default: PropertyOccupancyStatus.AVAILABLE,
       required: true,
     },
+    totalBeds: { type: Number, min: 0, default: 0 },
+    occupiedBeds: { type: Number, min: 0, default: 0 },
     currentTenantId: { type: Schema.Types.ObjectId, ref: "Tenant" },
     caretakerUserIds: [{ type: Schema.Types.ObjectId, ref: "User" }],
     active: { type: Boolean, default: true },

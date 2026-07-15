@@ -8,6 +8,7 @@ import {
 export interface INotificationDocument extends Document {
   userId: mongoose.Types.ObjectId;
   type: NotificationType;
+  title?: string;
   tenantId?: mongoose.Types.ObjectId;
   notifyOn: Date;
   channels: NotificationChannel[];

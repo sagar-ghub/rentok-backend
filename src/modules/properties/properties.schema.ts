@@ -1,11 +1,19 @@
 import { z } from "zod";
+import { FlatSize, PropertyType } from "./properties.types";
 
 export const createPropertySchema = z.object({
   name: z.string().trim().min(2),
   address: z.string().trim().min(5),
+  type: z.nativeEnum(PropertyType).optional(),
+  location: z.string().trim().optional(),
+  floors: z.coerce.number().int().min(0).optional(),
+  rooms: z.coerce.number().int().min(0).optional(),
+  flatSize: z.nativeEnum(FlatSize).optional(),
+  amenities: z.string().trim().optional(),
   caretaker: z.string().trim().min(2).optional(),
   caretakerPhone: z.string().trim().min(8).max(20).optional(),
   caretakerUserIds: z.array(z.string().min(1)).optional(),
+  totalBeds: z.coerce.number().int().min(0).optional(),
 });
 
 export const updatePropertySchema = createPropertySchema.partial();

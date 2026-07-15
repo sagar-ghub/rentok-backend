@@ -7,4 +7,6 @@ export interface DashboardSummary {
   monthCollection: number;
   openMaintenance: number;
   monthExpenses: number;
+  totalBeds?: number;
+  occupiedBeds?: number;
 }
