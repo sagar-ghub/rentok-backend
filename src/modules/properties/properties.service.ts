@@ -9,12 +9,44 @@ import { UserModel } from "../auth/auth.model";
 import { TenantModel } from "../tenants/tenants.model";
 import { TenantStatus } from "../tenants/tenants.types";
 import { PropertyModel } from "./properties.model";
-import { CreatePropertyInput, UpdatePropertyInput } from "./properties.types";
+import { CreatePropertyInput, PropertyType, UpdatePropertyInput } from "./properties.types";
 
 class PropertyService {
+  private async applyOccupiedBeds<T extends { _id: unknown }>(properties: T[]): Promise<T[]> {
+    if (!properties.length) {
+      return properties;
+    }
+
+    const ids = properties.map((property) => property._id);
+    const counts = await TenantModel.aggregate<{ _id: mongoose.Types.ObjectId; count: number }>([
+      {
+        $match: {
+          propertyId: { $in: ids },
+          active: true,
+          status: TenantStatus.ACTIVE,
+        },
+      },
+      { $group: { _id: "$propertyId", count: { $sum: 1 } } },
+    ]);
+
+    const occupiedByProperty = new Map<string, number>(
+      counts.map((item) => [String(item._id), item.count])
+    );
+
+    for (const property of properties) {
+      (property as Record<string, unknown>).occupiedBeds =
+        occupiedByProperty.get(String(property._id)) ?? 0;
+    }
+
+    return properties;
+  }
+
   async listAll(userId: string, role: UserRole) {
     const scopeQuery = await scopedPropertyQuery(userId, role);
-    return PropertyModel.find({ active: true, ...scopeQuery }).sort({ createdAt: -1 });
+    const properties = await PropertyModel.find({ active: true, ...scopeQuery }).sort({
+      createdAt: -1,
+    });
+    return this.applyOccupiedBeds(properties);
   }
 
   async create(payload: CreatePropertyInput, userId: string, role: UserRole) {
@@ -25,6 +57,9 @@ class PropertyService {
 
       const property = await PropertyModel.create({
         ...payload,
+        type: payload.type ?? PropertyType.HOSTELS,
+        totalBeds: payload.totalBeds ?? 0,
+        occupiedBeds: 0,
         caretakerUserIds: payload.caretakerUserIds ?? [],
         createdBy: userId,
       });
@@ -47,6 +82,7 @@ class PropertyService {
     if (!property) {
       throw new AppError("Property not found", 404);
     }
+    await this.applyOccupiedBeds([property]);
     return property;
   }
 

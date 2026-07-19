@@ -1,4 +1,5 @@
 import { logger } from "../../config/logger";
+import mongoose from "mongoose";
 import { UserRole } from "../../types";
 import { getScopedPropertyIds } from "../auth/accessScope";
 import { PaymentModel } from "../collections/collections.model";
@@ -85,6 +86,28 @@ class DashboardService {
     ]);
 
     const activeTenants = tenants.filter((tenant) => tenant.status === TenantStatus.ACTIVE).length;
+
+    const totalBeds = properties.reduce(
+      (sum, property) => sum + ((property as { totalBeds?: number }).totalBeds ?? 0),
+      0
+    );
+
+    const occupiedBedsMatch =
+      role === UserRole.ADMIN
+        ? { active: true, status: TenantStatus.ACTIVE }
+        : {
+            propertyId: {
+              $in: (scopedPropertyIds ?? []).map((id) => new mongoose.Types.ObjectId(id)),
+            },
+            active: true,
+            status: TenantStatus.ACTIVE,
+          };
+
+    const occupiedBedsAgg = await TenantModel.aggregate<{ count: number }>([
+      { $match: occupiedBedsMatch },
+      { $count: "count" },
+    ]);
+    const occupiedBeds = occupiedBedsAgg[0]?.count ?? 0;
     const tenantIds = tenants.map((tenant) => tenant._id);
     const paymentsByTenant =
       tenantIds.length === 0
@@ -136,6 +159,8 @@ class DashboardService {
       monthCollection: monthCollectionAgg[0]?.total ?? 0,
       openMaintenance,
       monthExpenses: (monthExpensesAgg[0]?.total ?? 0) + (monthMaintenanceExpensesAgg[0]?.total ?? 0),
+      totalBeds,
+      occupiedBeds,
     };
 
     await DashboardSnapshotModel.create({

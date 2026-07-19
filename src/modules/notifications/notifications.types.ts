@@ -19,6 +19,7 @@ export enum NotificationStatus {
 
 export interface ScheduleNotificationInput {
   type: NotificationType;
+  title?: string;
   tenantId?: string;
   notifyOn: Date;
   channels: NotificationChannel[];
