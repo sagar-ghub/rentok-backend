@@ -5,7 +5,7 @@ import { sendSuccess } from "../../utils/response";
 import { reportService } from "./reports.service";
 
 export const generateReport = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const report = await reportService.generate(req.body, req.user!.userId);
+  const report = await reportService.generate(req.body, req.user!.userId, req.user!.role);
   return sendSuccess(res, "Report generated", report, 201);
 });
 

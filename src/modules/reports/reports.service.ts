@@ -4,9 +4,11 @@ import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/errorHandler";
 import { UserRole } from "../../types";
+import { getScopedPropertyIds } from "../auth/accessScope";
 import { PaymentModel } from "../collections/collections.model";
 import { ExpenseModel } from "../expenses/expenses.model";
 import { MaintenanceModel } from "../maintenance/maintenance.model";
+import { calculateTenantDueAmount } from "../tenants/tenants.due";
 import { TenantModel } from "../tenants/tenants.model";
 import { reportGenerator } from "./reports.generator";
 import { ReportModel } from "./reports.model";
@@ -30,28 +32,79 @@ class ReportService {
     return Boolean(env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET);
   }
 
-  private async getData(payload: GenerateReportInput): Promise<unknown[]> {
+  private async getData(
+    payload: GenerateReportInput,
+    userId: string,
+    role: UserRole
+  ): Promise<unknown[]> {
+    const scopedPropertyIds = await getScopedPropertyIds(userId, role);
+    const scopedPropertyFilter =
+      role === UserRole.ADMIN ? {} : { propertyId: { $in: scopedPropertyIds ?? [] } };
+
     switch (payload.reportType) {
       case ReportType.DUES:
-        return TenantModel.find({
-          dueAmount: { $gt: 0 },
-          active: true,
-          createdAt: { $gte: payload.from, $lte: payload.to },
-        }).lean();
+        {
+          const tenants = await TenantModel.find({
+            ...scopedPropertyFilter,
+            active: true,
+            joinedOn: { $lte: payload.to },
+          });
+          const tenantIds = tenants.map((tenant) => tenant._id);
+          const paymentsByTenant =
+            tenantIds.length === 0
+              ? []
+              : await PaymentModel.aggregate<{ _id: string; totalPaid: number }>([
+                  { $match: { tenantId: { $in: tenantIds }, paidOn: { $lte: payload.to } } },
+                  { $group: { _id: "$tenantId", totalPaid: { $sum: "$amount" } } },
+                ]);
+          const paidMap = new Map<string, number>(
+            paymentsByTenant.map((item) => [String(item._id), item.totalPaid ?? 0])
+          );
+          const dueUpdates = tenants.map((tenant) => {
+            const dueAmount = calculateTenantDueAmount(
+              tenant,
+              paidMap.get(String(tenant._id)) ?? 0,
+              tenant.openingDueAmount ?? 0,
+              payload.to
+            );
+            tenant.dueAmount = dueAmount;
+            return {
+              updateOne: {
+                filter: { _id: tenant._id },
+                update: { $set: { dueAmount } },
+              },
+            };
+          });
+
+          if (dueUpdates.length) {
+            await TenantModel.bulkWrite(dueUpdates);
+          }
+
+          return tenants
+            .filter((tenant) => tenant.dueAmount > 0)
+            .map((tenant) => tenant.toObject());
+        }
       case ReportType.COMPLAINT:
         return MaintenanceModel.find({
+          ...scopedPropertyFilter,
           servicedOn: { $gte: payload.from, $lte: payload.to },
         }).lean();
       case ReportType.TENANT:
-        return TenantModel.find({
-          createdAt: { $gte: payload.from, $lte: payload.to },
-        }).lean();
+        {
+          const tenants = await TenantModel.find({
+            ...scopedPropertyFilter,
+            createdAt: { $gte: payload.from, $lte: payload.to },
+          });
+          return tenants.map((tenant) => tenant.toObject());
+        }
       case ReportType.EXPENSE:
         return ExpenseModel.find({
+          ...scopedPropertyFilter,
           spentOn: { $gte: payload.from, $lte: payload.to },
         }).lean();
       case ReportType.COLLECTION:
         return PaymentModel.find({
+          ...scopedPropertyFilter,
           paidOn: { $gte: payload.from, $lte: payload.to },
         }).lean();
       case ReportType.LEAD:
@@ -61,9 +114,9 @@ class ReportService {
     }
   }
 
-  async generate(payload: GenerateReportInput, userId: string) {
+  async generate(payload: GenerateReportInput, userId: string, role: UserRole) {
     try {
-      const rows = await this.getData(payload);
+      const rows = await this.getData(payload, userId, role);
       const fileName = `${payload.reportType}-${Date.now()}.${payload.format}`;
       const buffer = reportGenerator.build(payload, rows);
       const mimeType = this.getMimeType(payload.format);

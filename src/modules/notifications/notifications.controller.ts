@@ -13,7 +13,11 @@ export const listNotifications = asyncHandler(
 
 export const scheduleNotification = asyncHandler(
   async (req: AuthRequest, res: Response) => {
-    const notification = await notificationService.schedule(req.body, req.user!.userId);
+    const notification = await notificationService.schedule(
+      req.body,
+      req.user!.userId,
+      req.user!.role
+    );
     return sendSuccess(res, "Notification scheduled", { notification }, 201);
   }
 );

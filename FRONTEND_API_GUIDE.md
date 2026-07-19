@@ -69,10 +69,12 @@
 - Body:
   - `fullName`, `fullAddress`, `phone`, `propertyId`
   - `monthlyRent`, `rentDueDay` (1-31), `joinedOn`
-  - optional: `advanceAmount`, `openingDueAmount`, `kycVerified`, `roomNumber`, `remarks`, `leaseStart`, `leaseEnd`
+  - optional: `securityDeposit`, `openingDueAmount`, `kycVerified`, `roomNumber`, `remarks`, `leaseStart`, `leaseEnd`
+  - compatibility: legacy `advanceAmount` is still accepted as an alias for `securityDeposit`; new clients should send `securityDeposit`.
 - Rules:
   - Only one active tenant per property.
   - Backdated joins auto-calculate dues from due-day cycle.
+  - Security deposit is not rent credit and never reduces `dueAmount`.
   - Marks property as `occupied`.
 
 ### `GET /tenants/:tenantId`

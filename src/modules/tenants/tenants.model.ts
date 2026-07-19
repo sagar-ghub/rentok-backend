@@ -10,6 +10,7 @@ export interface ITenantDocument extends Document {
   monthlyRent: number;
   rentDueDay: number;
   joinedOn: Date;
+  securityDeposit: number;
   advanceAmount: number;
   openingDueAmount: number;
   dueAmount: number;
@@ -36,6 +37,7 @@ const tenantSchema = new Schema<ITenantDocument>(
     monthlyRent: { type: Number, required: true, min: 0 },
     rentDueDay: { type: Number, required: true, min: 1, max: 31 },
     joinedOn: { type: Date, required: true },
+    securityDeposit: { type: Number, min: 0 },
     advanceAmount: { type: Number, default: 0, min: 0 },
     openingDueAmount: { type: Number, default: 0, min: 0 },
     dueAmount: { type: Number, default: 0, min: 0 },
@@ -61,5 +63,11 @@ tenantSchema.index({ status: 1 });
 tenantSchema.index({ active: 1 });
 tenantSchema.index({ roomNumber: 1, propertyId: 1 });
 tenantSchema.index({ phone: 1 });
+
+tenantSchema.post("init", (tenant: ITenantDocument) => {
+  if (tenant.securityDeposit === undefined || tenant.securityDeposit === null) {
+    tenant.securityDeposit = tenant.advanceAmount ?? 0;
+  }
+});
 
 export const TenantModel = mongoose.model<ITenantDocument>("Tenant", tenantSchema);

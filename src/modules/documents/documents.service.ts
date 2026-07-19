@@ -3,6 +3,14 @@ import { v2 as cloudinary } from "cloudinary";
 import { env } from "../../config/env";
 import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/errorHandler";
+import { UserRole } from "../../types";
+import { assertPropertyAccess } from "../auth/accessScope";
+import { ExpenseModel } from "../expenses/expenses.model";
+import { MaintenanceModel } from "../maintenance/maintenance.model";
+import { PropertyModel } from "../properties/properties.model";
+import { ReportModel } from "../reports/reports.model";
+import { SupportTicketModel } from "../support/support.model";
+import { TenantModel } from "../tenants/tenants.model";
 import { DocumentModel } from "./documents.model";
 import { DocumentEntityType, UploadDocumentInput } from "./documents.types";
 
@@ -32,15 +40,92 @@ const parseTags = (value: unknown): string[] => {
 };
 
 class DocumentService {
-  async list(entityType: DocumentEntityType, entityId: string) {
-    return DocumentModel.find({ entityType, entityId }).sort({ createdAt: -1 });
+  private async assertEntityAccess(
+    entityType: DocumentEntityType,
+    entityId: string,
+    userId: string,
+    role: UserRole
+  ): Promise<void> {
+    if (entityType === DocumentEntityType.OTHER) {
+      return;
+    }
+
+    if (entityType === DocumentEntityType.PROPERTY) {
+      await assertPropertyAccess(entityId, userId, role);
+      return;
+    }
+
+    if (entityType === DocumentEntityType.TENANT) {
+      const tenant = await TenantModel.findById(entityId).select("propertyId");
+      if (!tenant) {
+        throw new AppError("Tenant not found", 404);
+      }
+      await assertPropertyAccess(tenant.propertyId.toString(), userId, role);
+      return;
+    }
+
+    if (entityType === DocumentEntityType.MAINTENANCE) {
+      const request = await MaintenanceModel.findById(entityId).select("propertyId");
+      if (!request) {
+        throw new AppError("Maintenance request not found", 404);
+      }
+      await assertPropertyAccess(request.propertyId.toString(), userId, role);
+      return;
+    }
+
+    if (entityType === DocumentEntityType.EXPENSE) {
+      const expense = await ExpenseModel.findById(entityId).select("propertyId");
+      if (!expense) {
+        throw new AppError("Expense not found", 404);
+      }
+      await assertPropertyAccess(expense.propertyId.toString(), userId, role);
+      return;
+    }
+
+    if (entityType === DocumentEntityType.SUPPORT) {
+      const ticket = await SupportTicketModel.findById(entityId).select("createdBy");
+      if (!ticket) {
+        throw new AppError("Support ticket not found", 404);
+      }
+      if (role !== UserRole.ADMIN && ticket.createdBy.toString() !== userId) {
+        throw new AppError("Forbidden for this support ticket", 403);
+      }
+      return;
+    }
+
+    if (entityType === DocumentEntityType.REPORT) {
+      const report = await ReportModel.findById(entityId).select("generatedBy");
+      if (!report) {
+        throw new AppError("Report not found", 404);
+      }
+      if (role !== UserRole.ADMIN && report.generatedBy.toString() !== userId) {
+        throw new AppError("Forbidden for this report", 403);
+      }
+      return;
+    }
+
+    const property = await PropertyModel.findById(entityId).select("_id");
+    if (!property) {
+      throw new AppError("Document entity not found", 404);
+    }
+    await assertPropertyAccess(property._id.toString(), userId, role);
   }
 
-  async upload(payload: UploadDocumentInput, file: UploadedFile, userId: string) {
+  async list(entityType: DocumentEntityType, entityId: string, userId: string, role: UserRole) {
+    await this.assertEntityAccess(entityType, entityId, userId, role);
+    const query =
+      entityType === DocumentEntityType.OTHER && role !== UserRole.ADMIN
+        ? { entityType, entityId, uploadedBy: userId }
+        : { entityType, entityId };
+    return DocumentModel.find(query).sort({ createdAt: -1 });
+  }
+
+  async upload(payload: UploadDocumentInput, file: UploadedFile, userId: string, role: UserRole) {
     try {
       if (!file) {
         throw new AppError("File is required", 400);
       }
+      await this.assertEntityAccess(payload.entityType, payload.entityId, userId, role);
 
       if (
         !env.CLOUDINARY_CLOUD_NAME ||

@@ -18,6 +18,20 @@ import {
   UpdateProfileInput,
 } from "./auth.types";
 
+const redactAuthPayload = (payload: unknown): unknown => {
+  if (!payload || typeof payload !== "object") {
+    return payload;
+  }
+
+  return Object.entries(payload as Record<string, unknown>).reduce<Record<string, unknown>>(
+    (redacted, [key, value]) => {
+      redacted[key] = key.toLowerCase().includes("password") ? "[REDACTED]" : value;
+      return redacted;
+    },
+    {}
+  );
+};
+
 class AuthService {
   private normalizeStoredRole(role: string): UserRole {
     if (role === "manager") {
@@ -97,7 +111,7 @@ class AuthService {
         role,
       });
     } catch (error) {
-      logger.error("Failed to register user", { error, payload });
+      logger.error("Failed to register user", { error, payload: redactAuthPayload(payload) });
       throw error;
     }
   }
@@ -131,7 +145,7 @@ class AuthService {
         role,
       });
     } catch (error) {
-      logger.error("Failed to login user", { error, payload });
+      logger.error("Failed to login user", { error, payload: redactAuthPayload(payload) });
       throw error;
     }
   }
@@ -279,7 +293,7 @@ class AuthService {
       });
 
       // In a real app, send SMS here. For now, log it.
-      logger.info("Password reset requested", { phone, resetToken });
+      logger.info("Password reset requested", { phone });
 
       return resetToken;
     } catch (error) {

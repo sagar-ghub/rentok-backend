@@ -20,6 +20,21 @@ import {
 } from "./tenants.types";
 
 class TenantService {
+  private getSecurityDeposit(payload: { securityDeposit?: number; advanceAmount?: number }) {
+    return payload.securityDeposit ?? payload.advanceAmount ?? 0;
+  }
+
+  private withSecurityDepositAlias<T extends { securityDeposit?: number; advanceAmount?: number }>(
+    payload: T
+  ): T & { securityDeposit: number; advanceAmount: number } {
+    const securityDeposit = this.getSecurityDeposit(payload);
+    return {
+      ...payload,
+      securityDeposit,
+      advanceAmount: securityDeposit,
+    };
+  }
+
   async list(
     filters: { propertyId?: string; status?: TenantStatus; includeInactive?: boolean },
     userId: string,
@@ -76,9 +91,8 @@ class TenantService {
       }
 
       const tenant = await TenantModel.create({
-        ...payload,
+        ...this.withSecurityDepositAlias(payload),
         status: payload.status ?? TenantStatus.ACTIVE,
-        advanceAmount: payload.advanceAmount ?? 0,
         openingDueAmount: payload.openingDueAmount ?? payload.dueAmount ?? 0,
         dueAmount: 0,
         kycVerified: payload.kycVerified ?? false,
@@ -125,6 +139,7 @@ class TenantService {
   async updateLease(tenantId: string, payload: UpdateLeaseInput, userId: string, role: UserRole) {
     try {
       const existing = await this.getById(tenantId, userId, role);
+
       const tenant = await TenantModel.findOneAndUpdate(
         { _id: existing._id, active: true },
         { $set: payload },
@@ -150,9 +165,14 @@ class TenantService {
         throw new AppError("joinedOn cannot be in the future", 400);
       }
 
+      const updatePayload =
+        payload.securityDeposit !== undefined || payload.advanceAmount !== undefined
+          ? this.withSecurityDepositAlias(payload)
+          : payload;
+
       const tenant = await TenantModel.findOneAndUpdate(
         { _id: existing._id, active: true },
-        { $set: payload },
+        { $set: updatePayload },
         { new: true, runValidators: true }
       );
 

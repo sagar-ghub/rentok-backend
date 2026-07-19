@@ -15,6 +15,7 @@ export interface ITenant {
   monthlyRent: number;
   rentDueDay: number;
   joinedOn: Date;
+  securityDeposit: number;
   advanceAmount: number;
   openingDueAmount: number;
   dueAmount: number;
@@ -37,6 +38,7 @@ export interface CreateTenantInput {
   monthlyRent: number;
   rentDueDay: number;
   joinedOn: Date;
+  securityDeposit?: number;
   advanceAmount?: number;
   openingDueAmount?: number;
   dueAmount?: number;
@@ -61,6 +63,7 @@ export interface UpdateTenantInput {
   monthlyRent?: number;
   rentDueDay?: number;
   joinedOn?: Date;
+  securityDeposit?: number;
   advanceAmount?: number;
   openingDueAmount?: number;
   kycVerified?: boolean;

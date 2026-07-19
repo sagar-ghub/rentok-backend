@@ -14,6 +14,7 @@ export const collectPaymentSchema = z.object({
   paidOn: z.coerce.date(),
   mode: z.nativeEnum(PaymentMode),
   utr: z.string().trim().optional(),
+  notes: z.string().trim().optional(),
 });
 
 export const paymentFilterSchema = z.object({

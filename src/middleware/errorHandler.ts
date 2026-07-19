@@ -4,6 +4,35 @@ import { ZodError } from "zod";
 import { env } from "../config/env";
 import { logger } from "../config/logger";
 
+const SENSITIVE_FIELD_NAMES = new Set([
+  "authorization",
+  "cookie",
+  "currentPassword",
+  "newPassword",
+  "password",
+  "refreshToken",
+  "resetToken",
+  "token",
+]);
+
+const redactSensitiveValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(redactSensitiveValue);
+  }
+
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+
+  return Object.entries(value as Record<string, unknown>).reduce<Record<string, unknown>>(
+    (redacted, [key, nestedValue]) => {
+      redacted[key] = SENSITIVE_FIELD_NAMES.has(key) ? "[REDACTED]" : redactSensitiveValue(nestedValue);
+      return redacted;
+    },
+    {}
+  );
+};
+
 export class AppError extends Error {
   public statusCode: number;
   public isOperational: boolean;
@@ -34,7 +63,7 @@ export const errorHandler = (
     method: req.method,
     params: req.params,
     query: req.query,
-    body: req.body,
+    body: redactSensitiveValue(req.body),
     errorName: normalizedError.name,
     errorMessage: normalizedError.message,
     errorCode: normalizedError.code,
