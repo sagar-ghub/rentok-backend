@@ -18,6 +18,7 @@ import {
   UpdateTenantInput,
   TenantStatus,
 } from "./tenants.types";
+import { ledgerService, SettlementResult } from "../finance";
 
 class TenantService {
   async list(
@@ -77,6 +78,12 @@ class TenantService {
 
       const tenant = await TenantModel.create({
         ...payload,
+        rentDueDayHistory: [
+          {
+            dueDay: payload.rentDueDay,
+            effectiveFrom: payload.joinedOn,
+          },
+        ],
         status: payload.status ?? TenantStatus.ACTIVE,
         advanceAmount: payload.advanceAmount ?? 0,
         openingDueAmount: payload.openingDueAmount ?? payload.dueAmount ?? 0,
@@ -103,7 +110,12 @@ class TenantService {
         tenantId: tenant._id.toString(),
         userId,
         dueAmount: tenant.dueAmount,
-        accruedMonths: getAccruedDueMonths(tenant.joinedOn, tenant.rentDueDay).length,
+        accruedMonths: getAccruedDueMonths(
+          tenant.joinedOn,
+          tenant.rentDueDay,
+          new Date(),
+          tenant.rentDueDayHistory
+        ).length,
       });
       return tenant;
     } catch (error) {
@@ -150,9 +162,24 @@ class TenantService {
         throw new AppError("joinedOn cannot be in the future", 400);
       }
 
+      const updatePayload: UpdateTenantInput & { rentDueDayHistory?: ITenantDocument["rentDueDayHistory"] } = {
+        ...payload,
+      };
+      if (payload.rentDueDay && payload.rentDueDay !== existing.rentDueDay) {
+        const today = new Date();
+        const effectiveFrom = this.nextDueDateOnOrAfter(payload.rentDueDay, today);
+        const history = existing.rentDueDayHistory?.length
+          ? existing.rentDueDayHistory
+          : [{ dueDay: existing.rentDueDay, effectiveFrom: existing.joinedOn }];
+        updatePayload.rentDueDayHistory = [
+          ...history.filter((change) => change.effectiveFrom < effectiveFrom),
+          { dueDay: payload.rentDueDay, effectiveFrom },
+        ];
+      }
+
       const tenant = await TenantModel.findOneAndUpdate(
         { _id: existing._id, active: true },
-        { $set: payload },
+        { $set: updatePayload },
         { new: true, runValidators: true }
       );
 
@@ -195,6 +222,33 @@ class TenantService {
     }
 
     logger.info("Tenant removed from property", { tenantId, reason: payload.reason });
+  }
+
+  async getTenantLedger(tenantId: string, userId: string, role: UserRole) {
+    const tenant = await this.getById(tenantId, userId, role);
+    return ledgerService.getTenantLedger(tenant._id.toString());
+  }
+
+  async getTenantOutstanding(tenantId: string, userId: string, role: UserRole) {
+    const tenant = await this.getById(tenantId, userId, role);
+    const outstanding = await ledgerService.calculateOutstanding(tenant._id.toString());
+    return { outstanding };
+  }
+
+  async getTenantCredit(tenantId: string, userId: string, role: UserRole) {
+    const tenant = await this.getById(tenantId, userId, role);
+    const creditBalance = await ledgerService.getCreditBalance(tenant._id.toString());
+    return { creditBalance };
+  }
+
+  async calculateSettlement(
+    tenantId: string,
+    vacatedOn: Date,
+    userId: string,
+    role: UserRole
+  ): Promise<SettlementResult> {
+    const tenant = await this.getById(tenantId, userId, role);
+    return ledgerService.calculateSettlement(tenant._id.toString(), new Date(vacatedOn), userId, role);
   }
 
   private async recomputeDueForTenantCollection(tenants: ITenantDocument[]) {
@@ -244,6 +298,27 @@ class TenantService {
     if (bulkUpdates.length) {
       await TenantModel.bulkWrite(bulkUpdates);
     }
+  }
+
+  private nextDueDateOnOrAfter(rentDueDay: number, from: Date): Date {
+    const date = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()));
+    const currentMonthDue = new Date(
+      Date.UTC(
+        date.getUTCFullYear(),
+        date.getUTCMonth(),
+        Math.min(rentDueDay, new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate())
+      )
+    );
+    if (currentMonthDue >= date) {
+      return currentMonthDue;
+    }
+    return new Date(
+      Date.UTC(
+        date.getUTCFullYear(),
+        date.getUTCMonth() + 1,
+        Math.min(rentDueDay, new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 2, 0)).getUTCDate())
+      )
+    );
   }
 }
 

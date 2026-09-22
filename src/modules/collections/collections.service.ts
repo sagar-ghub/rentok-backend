@@ -4,8 +4,8 @@ import { AppError } from "../../middleware/errorHandler";
 import { UserRole } from "../../types";
 import { assertPropertyAccess, getScopedPropertyIds } from "../auth/accessScope";
 import { TenantModel } from "../tenants/tenants.model";
-import { calculateAndPersistTenantDue } from "../tenants/tenants.due";
 import { PaymentModel, ReminderModel } from "./collections.model";
+import { ledgerService } from "../finance";
 import {
   CollectPaymentInput,
   PaymentListFilters,
@@ -16,48 +16,17 @@ import {
 class CollectionService {
   async collectPayment(payload: CollectPaymentInput, userId: string, role: UserRole) {
     try {
-      const tenant = await TenantModel.findOne({ _id: payload.tenantId, active: true });
-      if (!tenant) {
-        throw new AppError("Tenant not found", 404);
-      }
-      await assertPropertyAccess(tenant.propertyId.toString(), userId, role);
+      const result = await ledgerService.recordPaymentWithLedger(payload, userId, role);
 
-      const paidOn = payload.paidOn instanceof Date ? payload.paidOn : new Date(payload.paidOn);
-      const paidMonth = paidOn.toISOString().slice(0, 7);
-      const dueMonth = payload.dueMonth ?? paidOn.toISOString().slice(0, 7);
-      const receiptNo = `RCT-${dueMonth}-${uuid().slice(0, 8).toUpperCase()}`;
-      const month = paidMonth;
-
-      const payment = await PaymentModel.create({
-        ...payload,
-        dueMonth,
-        paidMonth,
-        paidOn,
-        month,
-        propertyId: tenant.propertyId,
-        receiptNo,
-        createdBy: userId,
-      });
-
-      const dueAmount = await calculateAndPersistTenantDue(tenant, tenant.openingDueAmount);
-
-      logger.info("Payment recorded", {
-        tenantId: tenant._id.toString(),
+      logger.info("Payment recorded with ledger", {
+        tenantId: payload.tenantId,
         amount: payload.amount,
-        receiptNo,
-        dueAmount,
+        receiptNo: result.receipt.receiptNo,
+        balanceDue: result.receipt.balanceDue,
+        creditBalance: result.receipt.creditBalance,
       });
 
-      return {
-        payment,
-        receipt: {
-          receiptNo,
-          tenantName: tenant.fullName,
-          amount: payload.amount,
-          paidOn: paidOn.toISOString(),
-          balanceDue: dueAmount,
-        },
-      };
+      return result;
     } catch (error) {
       logger.error("Failed to record payment", { error, payload, userId });
       throw error;
@@ -85,7 +54,7 @@ class CollectionService {
     }
 
     if (filters.month) {
-      query.$or = [{ month: filters.month }, { dueMonth: filters.month }, { paidMonth: filters.month }];
+      query.month = filters.month;
     }
 
     return PaymentModel.find(query).sort({ paidOn: -1 });
@@ -102,26 +71,31 @@ class CollectionService {
 
       const nextPaidOn = payload.paidOn ?? payment.paidOn;
       const normalizedPaidOn = nextPaidOn instanceof Date ? nextPaidOn : new Date(nextPaidOn);
-      const nextDueMonth = payload.dueMonth ?? payment.dueMonth;
+      const oldAmount = payment.amount;
+      const newAmount = payload.amount ?? payment.amount;
 
-      payment.amount = payload.amount ?? payment.amount;
-      payment.dueMonth = nextDueMonth;
+      payment.amount = newAmount;
       payment.paidOn = normalizedPaidOn;
       payment.paidMonth = normalizedPaidOn.toISOString().slice(0, 7);
       payment.month = payment.paidMonth;
+      payment.dueMonth = payment.paidMonth;
       payment.mode = payload.mode ?? payment.mode;
       payment.utr = payload.utr ?? payment.utr;
       payment.notes = payload.notes ?? payment.notes;
       await payment.save();
 
+      // Recalculate ledger for this tenant (simplified - in production would need more sophisticated handling)
       const tenant = await TenantModel.findById(payment.tenantId);
       if (tenant) {
-        await calculateAndPersistTenantDue(tenant, tenant.openingDueAmount);
+        // For now, recalculate from scratch - in production would do delta
+        await ledgerService.backfillTenantLedger(tenant._id.toString());
       }
 
       logger.info("Payment updated", {
         paymentId,
         tenantId: payment.tenantId.toString(),
+        oldAmount,
+        newAmount,
       });
       return payment;
     } catch (error) {

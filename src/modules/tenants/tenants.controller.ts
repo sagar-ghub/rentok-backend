@@ -66,3 +66,40 @@ export const deleteTenant = asyncHandler(async (req: AuthRequest, res: Response)
   );
   return sendSuccess(res, "Tenant removed from property");
 });
+
+export const getTenantLedger = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const ledger = await tenantService.getTenantLedger(
+    String(req.params.tenantId),
+    req.user!.userId,
+    req.user!.role
+  );
+  return sendSuccess(res, "Tenant ledger fetched", { ledger });
+});
+
+export const getTenantOutstanding = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const outstanding = await tenantService.getTenantOutstanding(
+    String(req.params.tenantId),
+    req.user!.userId,
+    req.user!.role
+  );
+  return sendSuccess(res, "Tenant outstanding fetched", { outstanding });
+});
+
+export const getTenantCredit = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const credit = await tenantService.getTenantCredit(
+    String(req.params.tenantId),
+    req.user!.userId,
+    req.user!.role
+  );
+  return sendSuccess(res, "Tenant credit balance fetched", { credit });
+});
+
+export const calculateSettlement = asyncHandler(async (req: AuthRequest, res: Response) => {
+  const settlement = await tenantService.calculateSettlement(
+    String(req.params.tenantId),
+    req.body.vacatedOn,
+    req.user!.userId,
+    req.user!.role
+  );
+  return sendSuccess(res, "Settlement calculated", { settlement });
+});

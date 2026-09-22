@@ -47,6 +47,10 @@ export const removeTenantSchema = z.object({
   vacatedOn: z.coerce.date().optional(),
 });
 
+export const settlementSchema = z.object({
+  vacatedOn: z.coerce.date(),
+});
+
 export const tenantFilterSchema = z.object({
   propertyId: z.preprocess(
     (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),

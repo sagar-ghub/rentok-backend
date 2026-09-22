@@ -10,6 +10,12 @@ export enum FlatSize {
   THREE_BHK = "3BHK",
 }
 
+export enum ProrationMode {
+  FULL_MONTH = "full_month",
+  PRO_RATA_DAILY = "pro_rata_daily",
+  NEXT_CYCLE = "next_cycle",
+}
+
 export interface IProperty {
   _id: string;
   name: string;
@@ -27,6 +33,8 @@ export interface IProperty {
   caretakerUserIds?: string[];
   totalBeds?: number;
   occupiedBeds?: number;
+  prorationMode?: ProrationMode;
+  graceDays?: number;
   active: boolean;
   createdBy: string;
   createdAt: Date;
@@ -52,6 +60,8 @@ export interface CreatePropertyInput {
   caretakerUserIds?: string[];
   totalBeds?: number;
   occupiedBeds?: number;
+  prorationMode?: ProrationMode;
+  graceDays?: number;
 }
 
 export interface UpdatePropertyInput {
@@ -70,4 +80,6 @@ export interface UpdatePropertyInput {
   occupiedBeds?: number;
   occupancyStatus?: PropertyOccupancyStatus;
   currentTenantId?: string;
+  prorationMode?: ProrationMode;
+  graceDays?: number;
 }
