@@ -10,9 +10,10 @@ import { MaintenanceStatus } from "../maintenance/maintenance.types";
 import { PropertyModel } from "../properties/properties.model";
 import { PropertyOccupancyStatus } from "../properties/properties.types";
 import { TenantModel } from "../tenants/tenants.model";
-import { calculateTenantDueAmount } from "../tenants/tenants.due";
 import { TenantStatus } from "../tenants/tenants.types";
 import { DashboardSummary } from "./dashboard.types";
+import { RentLedgerModel } from "../finance/ledger.model";
+import { calculateTenantDueAmount } from "../tenants/tenants.due";
 
 class DashboardService {
   async getSummary(userId: string, role: UserRole): Promise<DashboardSummary> {
@@ -109,6 +110,67 @@ class DashboardService {
     ]);
     const occupiedBeds = occupiedBedsAgg[0]?.count ?? 0;
     const tenantIds = tenants.map((tenant) => tenant._id);
+
+    // Get payments for rent earned calculation (rent charges from ledger)
+    const rentEarnedAgg = await RentLedgerModel.aggregate([
+      {
+        $match: {
+          tenantId: { $in: tenantIds },
+          transactionType: "RENT_CHARGE",
+          effectiveDate: { $gte: monthStart, $lte: monthEnd },
+        },
+      },
+      { $group: { _id: null, total: { $sum: "$amount" } } },
+    ]);
+
+    // Get credit balances
+    const creditAgg = await RentLedgerModel.aggregate([
+      {
+        $match: {
+          tenantId: { $in: tenantIds },
+          transactionType: { $in: ["CREDIT_CREATED", "CREDIT_APPLIED"] },
+        },
+      },
+      { $group: { _id: null, total: { $sum: "$amount" } } },
+    ]);
+
+    // Get total deposits held
+    const totalDepositsHeld = tenants.reduce((sum, tenant) => sum + (tenant.advanceAmount ?? 0), 0);
+
+    // Get prepaid rent (payments for future months)
+    const prepaidRentAgg = await PaymentModel.aggregate([
+      {
+        $match: {
+          tenantId: { $in: tenantIds },
+          paidOn: { $gt: now },
+        },
+      },
+      { $group: { _id: null, total: { $sum: "$amount" } } },
+    ]);
+
+    // Get outstanding vacated dues
+    const vacatedTenantIds = tenants.filter((t) => t.status === TenantStatus.VACATED).map((t) => t._id);
+    let outstandingVacatedDues = 0;
+    if (vacatedTenantIds.length > 0) {
+      const vacatedPaymentsAgg = await PaymentModel.aggregate<{ _id: string; totalPaid: number }>([
+        { $match: { tenantId: { $in: vacatedTenantIds }, paidOn: { $lte: now } } },
+        { $group: { _id: "$tenantId", totalPaid: { $sum: "$amount" } } },
+      ]);
+      const vacatedPaidMap = new Map<string, number>(
+        vacatedPaymentsAgg.map((item) => [String(item._id), item.totalPaid ?? 0])
+      );
+
+      const vacatedDuePromises = tenants
+        .filter((t) => t.status === TenantStatus.VACATED)
+        .map(async (tenant) => {
+          const totalPaid = vacatedPaidMap.get(String(tenant._id)) ?? 0;
+          return calculateTenantDueAmount(tenant, totalPaid, tenant.openingDueAmount ?? 0, tenant.vacatedOn ?? now);
+        });
+      const vacatedDues = await Promise.all(vacatedDuePromises);
+      outstandingVacatedDues = vacatedDues.reduce((sum, d) => sum + d, 0);
+    }
+
+    // Calculate pending dues for active tenants
     const paymentsByTenant =
       tenantIds.length === 0
         ? []
@@ -150,6 +212,11 @@ class DashboardService {
     ).length;
     const availableProperties = Math.max(0, properties.length - occupiedProperties);
 
+    const rentEarned = rentEarnedAgg[0]?.total ?? 0;
+    const totalCredit = Math.abs(creditAgg[0]?.total ?? 0);
+    const totalDeposits = totalDepositsHeld;
+    const prepaidRent = prepaidRentAgg[0]?.total ?? 0;
+
     const summary: DashboardSummary = {
       totalProperties: properties.length,
       occupiedProperties,
@@ -157,6 +224,11 @@ class DashboardService {
       activeTenants,
       pendingDues,
       monthCollection: monthCollectionAgg[0]?.total ?? 0,
+      rentEarned,
+      totalCredit,
+      totalDepositsHeld: totalDeposits,
+      prepaidRent,
+      outstandingVacatedDues,
       openMaintenance,
       monthExpenses: (monthExpensesAgg[0]?.total ?? 0) + (monthMaintenanceExpensesAgg[0]?.total ?? 0),
       totalBeds,

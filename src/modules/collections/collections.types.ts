@@ -18,14 +18,53 @@ export enum ReminderStatus {
   FAILED = "failed",
 }
 
+export type LedgerTransactionType =
+  | "OPENING_BALANCE"
+  | "RENT_CHARGE"
+  | "PAYMENT"
+  | "CREDIT_CREATED"
+  | "CREDIT_APPLIED"
+  | "ADVANCE_RECEIVED"
+  | "ADVANCE_REFUND"
+  | "ADVANCE_ADJUSTMENT"
+  | "MAINTENANCE_CHARGE"
+  | "LATE_FEE"
+  | "RENT_REVISION";
+
+export interface PaymentAllocation {
+  month: string; // YYYY-MM
+  amountApplied: number;
+  type: "RENT_CHARGE" | "CREDIT_APPLIED" | "OPENING_BALANCE";
+}
+
+export interface LedgerEntryResponse {
+  type: LedgerTransactionType;
+  amount: number;
+  runningBalance: number;
+  dueMonth?: string;
+}
+
 export interface CollectPaymentInput {
   tenantId: string;
   amount: number;
-  dueMonth?: string;
   paidOn: Date;
   mode: PaymentMode;
   utr?: string;
   notes?: string;
+}
+
+export interface CollectPaymentResponse {
+  payment: any;
+  receipt: {
+    receiptNo: string;
+    tenantName?: string;
+    amount?: number;
+    paidOn?: string;
+    balanceDue: number;
+    creditBalance: number;
+  };
+  allocations: PaymentAllocation[];
+  ledgerEntries: LedgerEntryResponse[];
 }
 
 export interface ReminderInput {
@@ -36,7 +75,6 @@ export interface ReminderInput {
 
 export interface UpdatePaymentInput {
   amount?: number;
-  dueMonth?: string;
   paidOn?: Date;
   mode?: PaymentMode;
   utr?: string;

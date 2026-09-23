@@ -9,11 +9,16 @@ export interface ITenantDocument extends Document {
   roomNumber?: string;
   monthlyRent: number;
   rentDueDay: number;
+  rentDueDayHistory: Array<{
+    dueDay: number;
+    effectiveFrom: Date;
+  }>;
   joinedOn: Date;
   securityDeposit: number;
   advanceAmount: number;
   openingDueAmount: number;
   dueAmount: number;
+  creditBalance: number; // Tracks overpayments / credit carried forward
   status: TenantStatus;
   kycVerified: boolean;
   leaseStart?: Date;
@@ -36,11 +41,24 @@ const tenantSchema = new Schema<ITenantDocument>(
     roomNumber: { type: String, trim: true },
     monthlyRent: { type: Number, required: true, min: 0 },
     rentDueDay: { type: Number, required: true, min: 1, max: 31 },
+    rentDueDayHistory: {
+      type: [
+        new Schema(
+          {
+            dueDay: { type: Number, required: true, min: 1, max: 31 },
+            effectiveFrom: { type: Date, required: true },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
     joinedOn: { type: Date, required: true },
     securityDeposit: { type: Number, min: 0 },
     advanceAmount: { type: Number, default: 0, min: 0 },
     openingDueAmount: { type: Number, default: 0, min: 0 },
     dueAmount: { type: Number, default: 0, min: 0 },
+    creditBalance: { type: Number, default: 0, min: 0 },
     status: {
       type: String,
       enum: Object.values(TenantStatus),

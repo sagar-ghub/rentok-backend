@@ -14,11 +14,16 @@ export interface ITenant {
   roomNumber?: string;
   monthlyRent: number;
   rentDueDay: number;
+  rentDueDayHistory?: Array<{
+    dueDay: number;
+    effectiveFrom: Date;
+  }>;
   joinedOn: Date;
   securityDeposit: number;
   advanceAmount: number;
   openingDueAmount: number;
   dueAmount: number;
+  creditBalance: number; // Tracks overpayments / credit carried forward
   status: TenantStatus;
   kycVerified: boolean;
   leaseStart?: Date;
@@ -42,6 +47,7 @@ export interface CreateTenantInput {
   advanceAmount?: number;
   openingDueAmount?: number;
   dueAmount?: number;
+  creditBalance?: number;
   status?: TenantStatus;
   kycVerified?: boolean;
   leaseStart?: Date;

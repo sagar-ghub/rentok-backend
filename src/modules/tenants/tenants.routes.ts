@@ -8,6 +8,10 @@ import {
   listTenants,
   updateTenant,
   updateTenantLease,
+  getTenantLedger,
+  getTenantOutstanding,
+  getTenantCredit,
+  calculateSettlement,
 } from "./tenants.controller";
 import {
   createTenantSchema,
@@ -15,6 +19,7 @@ import {
   tenantFilterSchema,
   updateTenantSchema,
   updateLeaseSchema,
+  settlementSchema,
 } from "./tenants.schema";
 
 export const tenantRouter = Router();
@@ -30,3 +35,9 @@ tenantRouter.patch(
   updateTenantLease
 );
 tenantRouter.patch("/:tenantId/remove", validate(removeTenantSchema), deleteTenant);
+
+// Ledger & Financial endpoints
+tenantRouter.get("/:tenantId/ledger", getTenantLedger);
+tenantRouter.get("/:tenantId/outstanding", getTenantOutstanding);
+tenantRouter.get("/:tenantId/credit", getTenantCredit);
+tenantRouter.post("/:tenantId/settlement", validate(settlementSchema), calculateSettlement);

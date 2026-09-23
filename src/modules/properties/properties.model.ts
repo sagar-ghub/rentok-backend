@@ -1,5 +1,5 @@
 import mongoose, { Document, Schema } from "mongoose";
-import { FlatSize, PropertyOccupancyStatus, PropertyType } from "./properties.types";
+import { FlatSize, PropertyOccupancyStatus, PropertyType, ProrationMode } from "./properties.types";
 
 export interface IPropertyDocument extends Document {
   name: string;
@@ -17,6 +17,8 @@ export interface IPropertyDocument extends Document {
   caretakerUserIds: mongoose.Types.ObjectId[];
   totalBeds?: number;
   occupiedBeds?: number;
+  prorationMode?: ProrationMode;
+  graceDays?: number;
   active: boolean;
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
@@ -47,6 +49,12 @@ const propertySchema = new Schema<IPropertyDocument>(
     },
     totalBeds: { type: Number, min: 0, default: 0 },
     occupiedBeds: { type: Number, min: 0, default: 0 },
+    prorationMode: {
+      type: String,
+      enum: Object.values(ProrationMode),
+      default: ProrationMode.PRO_RATA_DAILY,
+    },
+    graceDays: { type: Number, min: 0, default: 0 },
     currentTenantId: { type: Schema.Types.ObjectId, ref: "Tenant" },
     caretakerUserIds: [{ type: Schema.Types.ObjectId, ref: "User" }],
     active: { type: Boolean, default: true },
