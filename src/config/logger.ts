@@ -1,4 +1,5 @@
 import { createLogger, format, transports } from "winston";
+import { TransformableInfo } from "logform";
 import { env } from "./env";
 
 export const logger = createLogger({
@@ -17,18 +18,11 @@ export const logger = createLogger({
           : format.combine(
               format.colorize(),
               format.timestamp(),
-              format.printf(
-                ({
-                  level,
-                  message,
-                  timestamp,
-                }: {
-                  level: string;
-                  message: string;
-                  timestamp: string;
-                }) =>
-                  `${timestamp} [${level}] ${message}`
-              )
+              format.printf((info: TransformableInfo) => {
+                const { level, message, timestamp, ...meta } = info;
+                const metaStr = Object.keys(meta).length ? ` ${JSON.stringify(meta)}` : "";
+                return `${timestamp} [${level}] ${message}${metaStr}`;
+              })
             ),
     }),
   ],

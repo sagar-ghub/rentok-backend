@@ -50,17 +50,29 @@ app.get("/health", (_req, res) => {
 });
 
 app.use("/api/v1/auth", authRouter);
+app.use("/auth", authRouter);
 app.use("/api/v1/properties", propertyRouter);
+app.use("/properties", propertyRouter);
 app.use("/api/v1/tenants", tenantRouter);
+app.use("/tenants", tenantRouter);
 app.use("/api/v1/collections", collectionRouter);
+app.use("/collections", collectionRouter);
 app.use("/api/v1/maintenance", maintenanceRouter);
+app.use("/maintenance", maintenanceRouter);
 app.use("/api/v1/expenses", expenseRouter);
+app.use("/expenses", expenseRouter);
 app.use("/api/v1/finance", financeRouter);
+app.use("/finance", financeRouter);
 app.use("/api/v1/documents", documentRouter);
+app.use("/documents", documentRouter);
 app.use("/api/v1/reports", reportRouter);
+app.use("/reports", reportRouter);
 app.use("/api/v1/notifications", notificationRouter);
+app.use("/notifications", notificationRouter);
 app.use("/api/v1/support", supportRouter);
+app.use("/support", supportRouter);
 app.use("/api/v1/dashboard", dashboardRouter);
+app.use("/dashboard", dashboardRouter);
 
 app.use(notFound);
 app.use(errorHandler);
