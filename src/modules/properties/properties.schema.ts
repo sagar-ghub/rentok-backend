@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FlatSize, PropertyType } from "./properties.types";
+import { BillingMode, FlatSize, PropertyType, ProrationMode } from "./properties.types";
 
 export const createPropertySchema = z.object({
   name: z.string().trim().min(2),
@@ -11,9 +11,14 @@ export const createPropertySchema = z.object({
   flatSize: z.nativeEnum(FlatSize).optional(),
   amenities: z.string().trim().optional(),
   caretaker: z.string().trim().min(2).optional(),
+  // Accept the frontend's field name too
+  caretakerName: z.string().trim().min(2).optional(),
   caretakerPhone: z.string().trim().min(8).max(20).optional(),
   caretakerUserIds: z.array(z.string().min(1)).optional(),
   totalBeds: z.coerce.number().int().min(0).optional(),
+  prorationMode: z.nativeEnum(ProrationMode).optional(),
+  billingMode: z.nativeEnum(BillingMode).optional(),
+  graceDays: z.coerce.number().int().min(0).max(28).optional(),
 });
 
 export const updatePropertySchema = createPropertySchema.partial();

@@ -10,6 +10,8 @@ export const collectPaymentSchema = z.object({
   mode: z.nativeEnum(PaymentMode),
   utr: z.string().trim().optional(),
   notes: z.string().trim().optional(),
+  // Which month the payment is FOR (January rent can be paid in February)
+  dueMonth: z.string().regex(monthRegex, "dueMonth must be YYYY-MM").optional(),
 });
 
 export const paymentFilterSchema = z.object({
@@ -42,4 +44,5 @@ export const updatePaymentSchema = z.object({
   mode: z.nativeEnum(PaymentMode).optional(),
   utr: z.string().trim().optional(),
   notes: z.string().trim().optional(),
+  dueMonth: z.string().regex(monthRegex, "dueMonth must be YYYY-MM").optional(),
 });

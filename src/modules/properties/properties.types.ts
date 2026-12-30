@@ -16,6 +16,13 @@ export enum ProrationMode {
   NEXT_CYCLE = "next_cycle",
 }
 
+export enum BillingMode {
+  /** Rent billed in arrears — the bill on day D covers the previous period. */
+  POSTPAID = "postpaid",
+  /** Rent billed in advance — due at period start, move-in stub due on joining. */
+  PREPAID = "prepaid",
+}
+
 export interface IProperty {
   _id: string;
   name: string;
@@ -34,6 +41,7 @@ export interface IProperty {
   totalBeds?: number;
   occupiedBeds?: number;
   prorationMode?: ProrationMode;
+  billingMode?: BillingMode;
   graceDays?: number;
   active: boolean;
   createdBy: string;
@@ -61,6 +69,7 @@ export interface CreatePropertyInput {
   totalBeds?: number;
   occupiedBeds?: number;
   prorationMode?: ProrationMode;
+  billingMode?: BillingMode;
   graceDays?: number;
 }
 
@@ -81,5 +90,6 @@ export interface UpdatePropertyInput {
   occupancyStatus?: PropertyOccupancyStatus;
   currentTenantId?: string;
   prorationMode?: ProrationMode;
+  billingMode?: BillingMode;
   graceDays?: number;
 }

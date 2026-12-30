@@ -45,10 +45,15 @@ export const changePassword = asyncHandler(async (req: AuthRequest, res: Respons
 
 export const forgotPassword = asyncHandler(async (req: Request, res: Response) => {
   const resetToken = await authService.requestPasswordReset(req.body.phone);
-  return sendSuccess(res, "Password reset code sent", { resetToken });
+  // resetToken is only present outside production (no SMS provider wired yet)
+  return sendSuccess(
+    res,
+    "Password reset code sent",
+    resetToken ? { resetToken } : {}
+  );
 });
 
 export const resetPassword = asyncHandler(async (req: Request, res: Response) => {
-  await authService.resetPassword(req.body.token, req.body.newPassword);
+  await authService.resetPassword(req.body.phone, req.body.token, req.body.newPassword);
   return sendSuccess(res, "Password reset successful");
 });

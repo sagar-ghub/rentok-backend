@@ -20,6 +20,7 @@ export const createMaintenanceSchema = z.object({
   description: z.string().optional(),
   priority: z.nativeEnum(MaintenancePriority),
   serviceProvider: z.string().trim().optional(),
+  requestedOn: z.coerce.date().optional(),
   servicedOn: z.coerce.date().optional(),
   estimatedCost: z.number().min(0).optional(),
 });

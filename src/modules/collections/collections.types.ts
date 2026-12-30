@@ -51,6 +51,7 @@ export interface CollectPaymentInput {
   mode: PaymentMode;
   utr?: string;
   notes?: string;
+  dueMonth?: string; // YYYY-MM — which month the payment is for
 }
 
 export interface CollectPaymentResponse {
@@ -79,6 +80,7 @@ export interface UpdatePaymentInput {
   mode?: PaymentMode;
   utr?: string;
   notes?: string;
+  dueMonth?: string; // YYYY-MM — which month the payment is for
 }
 
 export interface PaymentListFilters {

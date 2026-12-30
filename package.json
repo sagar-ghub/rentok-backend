@@ -8,25 +8,28 @@
     "build": "rimraf dist && tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "test": "echo \"No tests configured yet\""
+    "test": "echo \"No tests configured yet\"",
+    "verify:due": "tsx scripts/verify-due-engine.ts",
+    "dry-run": "tsx scripts/dry-run-boot.ts",
+    "verify:journey": "node scripts/journey-test.mjs"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@types/pdfkit": "^0.17.7",
     "bcryptjs": "^3.0.3",
-    "bullmq": "^5.76.2",
-    "cors": "^2.8.6",
     "cloudinary": "^2.8.0",
+    "cors": "^2.8.6",
     "dotenv": "^17.4.2",
+    "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "helmet": "^8.1.0",
-    "ioredis": "^5.10.1",
     "jsonwebtoken": "^9.0.3",
-    "multer": "^2.0.0",
     "mongoose": "^9.5.0",
     "morgan": "^1.10.1",
-    "uuid": "^14.0.0",
+    "multer": "^2.0.0",
+    "pdfkit": "^0.21.0",
     "winston": "^3.18.3",
     "zod": "^4.3.6"
   },
@@ -35,12 +38,17 @@
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/jsonwebtoken": "^9.0.10",
-    "@types/multer": "^2.0.0",
     "@types/morgan": "^1.9.10",
+    "@types/multer": "^2.0.0",
     "@types/node": "^25.6.0",
+    "mongodb-memory-server": "^12.1.0",
     "nodemon": "^3.1.14",
     "rimraf": "^6.1.3",
     "ts-node": "^10.9.2",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3"
+  },
+  "engines": {
+    "node": ">=22.12"
   }
 }

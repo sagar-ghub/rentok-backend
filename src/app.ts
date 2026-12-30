@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
+import mongoose from "mongoose";
 import morgan from "morgan";
 import { logger } from "./config/logger";
 import { errorHandler, notFound } from "./middleware/errorHandler";
@@ -18,7 +19,17 @@ import { notificationRouter } from "./modules/notifications/notifications.routes
 import { supportRouter } from "./modules/support/support.routes";
 import { dashboardRouter } from "./modules/dashboard/dashboard.routes";
 
+// Every API response gets both `_id` and `id` so clients can rely on `id`.
+mongoose.set("toJSON", {
+  virtuals: true,
+  versionKey: false,
+});
+
 export const app = express();
+
+// Behind a proxy/load balancer (Render, Heroku, nginx) req.ip would otherwise
+// be the proxy's IP — the rate limiter would throttle ALL users as one.
+app.set("trust proxy", 1);
 
 app.use(helmet());
 app.use(cors());

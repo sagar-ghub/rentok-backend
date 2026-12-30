@@ -13,6 +13,12 @@ export interface ITenantDocument extends Document {
     dueDay: number;
     effectiveFrom: Date;
   }>;
+  rentHistory: Array<{
+    monthlyRent: number;
+    effectiveFrom: Date;
+  }>;
+  prorationMode?: "pro_rata_daily" | "full_month" | "next_cycle";
+  billingMode?: "postpaid" | "prepaid";
   joinedOn: Date;
   securityDeposit: number;
   advanceAmount: number;
@@ -52,6 +58,28 @@ const tenantSchema = new Schema<ITenantDocument>(
         ),
       ],
       default: [],
+    },
+    rentHistory: {
+      type: [
+        new Schema(
+          {
+            monthlyRent: { type: Number, required: true, min: 0 },
+            effectiveFrom: { type: Date, required: true },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
+    prorationMode: {
+      type: String,
+      enum: ["pro_rata_daily", "full_month", "next_cycle"],
+      default: "pro_rata_daily",
+    },
+    billingMode: {
+      type: String,
+      enum: ["postpaid", "prepaid"],
+      default: "postpaid",
     },
     joinedOn: { type: Date, required: true },
     securityDeposit: { type: Number, min: 0 },

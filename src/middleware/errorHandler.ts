@@ -13,6 +13,13 @@ const SENSITIVE_FIELD_NAMES = new Set([
   "refreshToken",
   "resetToken",
   "token",
+  // PII — a rent app's error logs must not collect phone numbers,
+  // addresses, or payment references
+  "phone",
+  "caretakerPhone",
+  "fullAddress",
+  "utr",
+  "tempPassword",
 ]);
 
 const redactSensitiveValue = (value: unknown): unknown => {
@@ -74,6 +81,18 @@ export const errorHandler = (
     return res.status(err.statusCode).json({
       success: false,
       message: err.message,
+    });
+  }
+
+  // Expired/malformed JWTs are auth failures, not server errors.
+  if (
+    normalizedError.name === "JsonWebTokenError" ||
+    normalizedError.name === "TokenExpiredError" ||
+    normalizedError.name === "NotBeforeError"
+  ) {
+    return res.status(401).json({
+      success: false,
+      message: "Invalid or expired token",
     });
   }
 

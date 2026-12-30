@@ -1,6 +1,8 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { env } from "../../config/env";
+import { normalizePhone } from "../../utils/phone";
 import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/errorHandler";
 import { UserRole } from "../../types";
@@ -53,21 +55,38 @@ class AuthService {
   }
 
   private createRefreshToken(userId: string, role: UserRole): string {
-    return jwt.sign({ userId, role }, env.JWT_REFRESH_SECRET, {
-      expiresIn: env.JWT_REFRESH_EXPIRES_IN as jwt.SignOptions["expiresIn"],
-    });
+    // jti makes every refresh token unique — without it two logins within the
+    // same second produce byte-identical JWTs (same payload, same iat), which
+    // violates the unique index on RefreshToken.token and 500s the login.
+    return jwt.sign(
+      { userId, role, jti: crypto.randomUUID() },
+      env.JWT_REFRESH_SECRET,
+      {
+        expiresIn: env.JWT_REFRESH_EXPIRES_IN as jwt.SignOptions["expiresIn"],
+      }
+    );
   }
 
   private getRefreshExpiryDate(): Date {
-    const now = Date.now();
-    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
-    return new Date(now + sevenDaysMs);
+    // Keep the DB-side expiry in sync with the JWT's own expiry
+    // (JWT_REFRESH_EXPIRES_IN, e.g. "7d", "12h", "30m").
+    const match = /^(\d+)([smhd])$/.exec(env.JWT_REFRESH_EXPIRES_IN.trim());
+    const unitMs: Record<string, number> = {
+      s: 1000,
+      m: 60 * 1000,
+      h: 60 * 60 * 1000,
+      d: 24 * 60 * 60 * 1000,
+    };
+    const ms = match
+      ? Number(match[1]) * unitMs[match[2]]
+      : 7 * 24 * 60 * 60 * 1000;
+    return new Date(Date.now() + ms);
   }
 
   private toAuthResponse(
     token: string,
     refreshToken: string,
-    user: { _id: string; name: string; role: UserRole }
+    user: { _id: string; name: string; phone?: string; role: UserRole }
   ): AuthPayload {
     return {
       token,
@@ -75,6 +94,7 @@ class AuthService {
       user: {
         id: user._id.toString(),
         name: user.name,
+        phone: user.phone,
         role: user.role,
       },
     };
@@ -82,15 +102,26 @@ class AuthService {
 
   async register(payload: RegisterInput): Promise<AuthPayload> {
     try {
-      const existing = await UserModel.findOne({ phone: payload.phone });
+      // Public registration can NEVER grant admin (admin bypasses all
+      // property scoping). Caretakers are created by their owner through the
+      // assign-caretaker flow, not self-registration.
+      const requestedRole = this.normalizeStoredRole(String(payload.role ?? UserRole.OWNER));
+      const role_ = requestedRole === UserRole.ADMIN ? UserRole.OWNER : requestedRole;
+
+      const phone = normalizePhone(payload.phone);
+      const existing = await UserModel.findOne({ phone });
       if (existing) {
         throw new AppError("Phone already registered", 409);
       }
 
       const hashedPassword = await bcrypt.hash(payload.password, 10);
       const user = await UserModel.create({
-        ...payload,
-        ownerId: payload.role === UserRole.CARETAKER ? payload.ownerId : undefined,
+        name: payload.name,
+        phone,
+        role: role_,
+        // ownerId is only meaningful when the owner links the caretaker; a
+        // self-registered caretaker cannot attach itself to an owner.
+        ownerId: undefined,
         password: hashedPassword,
       });
 
@@ -108,6 +139,7 @@ class AuthService {
       return this.toAuthResponse(token, refreshToken, {
         _id: user._id.toString(),
         name: user.name,
+        phone: user.phone,
         role,
       });
     } catch (error) {
@@ -118,7 +150,11 @@ class AuthService {
 
   async login(payload: LoginInput): Promise<AuthPayload> {
     try {
-      const user = await UserModel.findOne({ phone: payload.phone, active: true });
+      const phone = normalizePhone(payload.phone);
+      const user = await UserModel.findOne({
+        $or: [{ phone }, { phone: payload.phone.trim() }],
+        active: true,
+      });
       if (!user) {
         throw new AppError("Invalid credentials", 401);
       }
@@ -142,6 +178,7 @@ class AuthService {
       return this.toAuthResponse(token, refreshToken, {
         _id: user._id.toString(),
         name: user.name,
+        phone: user.phone,
         role,
       });
     } catch (error) {
@@ -164,12 +201,16 @@ class AuthService {
         throw new AppError("Refresh token expired", 401);
       }
 
-      const decoded = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET) as jwt.JwtPayload;
-      const role = this.normalizeStoredRole(String(decoded.role));
-      const token = this.createAccessToken(
-        (decoded.userId as string) ?? tokenDoc.userId.toString(),
-        role
-      );
+      jwt.verify(refreshToken, env.JWT_REFRESH_SECRET);
+
+      // Re-read the user so a deactivated or demoted account cannot keep
+      // minting access tokens with its old role for the refresh window.
+      const user = await UserModel.findOne({ _id: tokenDoc.userId, active: true });
+      if (!user) {
+        throw new AppError("User not found or inactive", 401);
+      }
+      const role = this.normalizeStoredRole(user.role);
+      const token = this.createAccessToken(user._id.toString(), role);
 
       logger.info("Access token refreshed", { userId: tokenDoc.userId.toString() });
       return { token };
@@ -181,14 +222,15 @@ class AuthService {
 
   async logout(refreshToken: string): Promise<void> {
     try {
+      // Idempotent: logging out an already-revoked/unknown token succeeds —
+      // a 404 here only leaks token validity to a caller.
       const updated = await RefreshTokenModel.findOneAndUpdate(
         { token: refreshToken, isRevoked: false },
         { isRevoked: true }
       );
-      if (!updated) {
-        throw new AppError("Refresh token not found", 404);
+      if (updated) {
+        logger.info("Refresh token revoked", { tokenId: updated._id.toString() });
       }
-      logger.info("Refresh token revoked", { tokenId: updated._id.toString() });
     } catch (error) {
       logger.error("Failed to logout", { error });
       throw error;
@@ -216,8 +258,11 @@ class AuthService {
 
   async updateProfile(userId: string, payload: UpdateProfileInput) {
     try {
+      // Store phones in one canonical (E.164) form — a raw-format write here
+      // would make the normalized login lookup miss this account.
+      const normalizedPhone = normalizePhone(payload.phone.trim());
       const existingPhone = await UserModel.findOne({
-        phone: payload.phone,
+        $or: [{ phone: normalizedPhone }, { phone: payload.phone.trim() }],
         _id: { $ne: userId },
       }).select("_id");
       if (existingPhone) {
@@ -226,7 +271,7 @@ class AuthService {
 
       const user = await UserModel.findOneAndUpdate(
         { _id: userId, active: true },
-        { $set: { name: payload.name.trim(), phone: payload.phone.trim() } },
+        { $set: { name: payload.name.trim(), phone: normalizedPhone } },
         { new: true, runValidators: true }
       ).select("_id name phone role");
 
@@ -269,9 +314,18 @@ class AuthService {
     }
   }
 
-  async requestPasswordReset(phone: string): Promise<string> {
+  /**
+   * Issues a random single-use OTP. The OTP must reach the user over SMS —
+   * it is only returned in the API response outside production so the dev
+   * flow keeps working until an SMS provider is wired in.
+   */
+  async requestPasswordReset(phone: string): Promise<string | undefined> {
     try {
-      const user = await UserModel.findOne({ phone, active: true });
+      const normalized = normalizePhone(phone);
+      const user = await UserModel.findOne({
+        $or: [{ phone: normalized }, { phone: phone.trim() }],
+        active: true,
+      });
       if (!user) {
         throw new AppError("User with this phone number not found", 404);
       }
@@ -282,8 +336,8 @@ class AuthService {
         { isUsed: true }
       );
 
-      // Hardcoded OTP for development as requested
-      const resetToken = "1234";
+      // Cryptographically random 6-digit OTP
+      const resetToken = String(crypto.randomInt(100000, 1000000));
       const resetExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
       await PasswordResetModel.create({
@@ -292,19 +346,31 @@ class AuthService {
         expiresAt: resetExpires,
       });
 
-      // In a real app, send SMS here. For now, log it.
-      logger.info("Password reset requested", { phone });
+      // TODO: send the OTP via SMS provider. Never return it in production.
+      logger.info("Password reset requested", { userId: user._id.toString() });
 
-      return resetToken;
+      return env.NODE_ENV === "production" ? undefined : resetToken;
     } catch (error) {
-      logger.error("Failed to request password reset", { error, phone });
+      logger.error("Failed to request password reset", { error });
       throw error;
     }
   }
 
-  async resetPassword(token: string, newPassword: string): Promise<void> {
+  async resetPassword(phone: string, token: string, newPassword: string): Promise<void> {
     try {
+      // Scope the token to the account being reset — a bare token lookup
+      // would let one user's OTP reset a different account.
+      const normalized = normalizePhone(phone);
+      const user = await UserModel.findOne({
+        $or: [{ phone: normalized }, { phone: phone.trim() }],
+        active: true,
+      });
+      if (!user) {
+        throw new AppError("Invalid or expired reset token", 400);
+      }
+
       const resetDoc = await PasswordResetModel.findOne({
+        userId: user._id,
         token,
         expiresAt: { $gt: new Date() },
         isUsed: false,
@@ -312,11 +378,6 @@ class AuthService {
 
       if (!resetDoc) {
         throw new AppError("Invalid or expired reset token", 400);
-      }
-
-      const user = await UserModel.findById(resetDoc.userId);
-      if (!user || !user.active) {
-        throw new AppError("User no longer active", 400);
       }
 
       user.password = await bcrypt.hash(newPassword, 10);

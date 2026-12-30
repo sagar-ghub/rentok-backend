@@ -3,6 +3,7 @@ export enum ExpenseCategory {
   WATER = "Water",
   SALARY = "Salary",
   REPAIR = "Repair",
+  CLEANING = "Cleaning",
   INTERNET = "Internet",
   OTHER = "Other",
 }

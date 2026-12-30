@@ -24,8 +24,11 @@ const reportSchema = new Schema<IReportDocument>(
     to: { type: Date, required: true },
     format: { type: String, enum: Object.values(ReportFormat), required: true },
     fileName: { type: String, required: true },
-    downloadUrl: { type: String, required: true },
-    publicId: { type: String, required: true },
+    // Not required: the record is created BEFORE the (optional) Cloudinary
+    // upload fills these in — `required: true` rejected the empty string and
+    // made every /reports/generate call fail validation.
+    downloadUrl: { type: String, default: "" },
+    publicId: { type: String, default: "" },
     downloadToken: { type: String },
     fileData: { type: Buffer },
     mimeType: { type: String },

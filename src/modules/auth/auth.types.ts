@@ -50,6 +50,7 @@ export interface AuthPayload {
   user: {
     id: string;
     name: string;
+    phone?: string;
     role: UserRole;
   };
 }

@@ -19,6 +19,7 @@ export interface CreateMaintenanceInput {
   description?: string;
   priority: MaintenancePriority;
   serviceProvider?: string;
+  requestedOn?: Date;
   servicedOn?: Date;
   estimatedCost?: number;
 }

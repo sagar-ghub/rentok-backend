@@ -56,7 +56,8 @@ const refreshTokenSchema = new Schema<IRefreshTokenDocument>(
 
 refreshTokenSchema.index({ token: 1 }, { unique: true });
 refreshTokenSchema.index({ userId: 1 });
-refreshTokenSchema.index({ expiresAt: 1 });
+// TTL index: expired refresh tokens are deleted by MongoDB automatically
+refreshTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export const UserModel = mongoose.model<IUserDocument>("User", userSchema);
 export const RefreshTokenModel = mongoose.model<IRefreshTokenDocument>(

@@ -6,7 +6,10 @@ import { expenseService } from "./expenses.service";
 
 export const listExpenses = asyncHandler(async (req: AuthRequest, res: Response) => {
   const expenses = await expenseService.listByMonth(
-    req.query.month as string,
+    {
+      month: req.query.month as string | undefined,
+      propertyId: req.query.propertyId as string | undefined,
+    },
     req.user!.userId,
     req.user!.role
   );

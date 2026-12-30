@@ -11,8 +11,10 @@ export const registerSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 chars"),
   phone: phoneSchema,
   password: z.string().min(6, "Password must be at least 6 chars"),
-  role: z.nativeEnum(UserRole),
-  ownerId: z.string().trim().optional(),
+  // Public registration can only create owner accounts. Caretakers are
+  // created by their owner (assign-caretaker flow); admin is never public.
+  // Self-registration is owner-only; caretaker accounts are created by owners.
+  role: z.enum([UserRole.OWNER]).default(UserRole.OWNER),
 });
 
 export const loginSchema = z.object({
@@ -43,6 +45,7 @@ export const forgotPasswordSchema = z.object({
 });
 
 export const resetPasswordSchema = z.object({
+  phone: phoneSchema,
   token: z.string().min(1, "Reset token is required"),
   newPassword: z.string().min(6, "Password must be at least 6 chars"),
 });

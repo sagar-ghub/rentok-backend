@@ -46,8 +46,10 @@ class ReportService {
         {
           const tenants = await TenantModel.find({
             ...scopedPropertyFilter,
-            active: true,
             joinedOn: { $lte: payload.to },
+            // active tenants, plus vacated tenants who still owe money —
+            // a dues report that hides vacated dues understates recovery.
+            $or: [{ active: true }, { dueAmount: { $gt: 0 } }],
           });
           const tenantIds = tenants.map((tenant) => tenant._id);
           const paymentsByTenant =
@@ -118,7 +120,7 @@ class ReportService {
     try {
       const rows = await this.getData(payload, userId, role);
       const fileName = `${payload.reportType}-${Date.now()}.${payload.format}`;
-      const buffer = reportGenerator.build(payload, rows);
+      const buffer = await reportGenerator.build(payload, rows);
       const mimeType = this.getMimeType(payload.format);
 
       let report = await ReportModel.create({
@@ -229,6 +231,8 @@ class ReportService {
     const report = await ReportModel.findOne({
       _id: reportId,
       downloadToken: token,
+      // Token links expire after 7 days; use the authenticated download after.
+      createdAt: { $gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) },
     }).select("fileName mimeType fileData");
 
     if (!report) {

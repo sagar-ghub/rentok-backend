@@ -1,19 +1,41 @@
+import crypto from "crypto";
 import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/errorHandler";
 import { UserRole } from "../../types";
-import { assertPropertyAccess, getScopedPropertyIds } from "../auth/accessScope";
+import { assertPropertyAccess } from "../auth/accessScope";
 import { TenantModel, ITenantDocument } from "../tenants/tenants.model";
-import { PropertyModel } from "../properties/properties.model";
 import { PaymentModel } from "../collections/collections.model";
-import { calculateTenantDueAmount, getAccruedDueMonths } from "../tenants/tenants.due";
+import {
+  calculateTenantDueAmount,
+  formatMonthKey,
+  getRentChargeSchedule,
+  RentCharge,
+} from "../tenants/tenants.due";
 import { TenantStatus } from "../tenants/tenants.types";
 import {
   RentLedgerModel,
   IRentLedgerEntry,
   LedgerTransactionType,
 } from "./ledger.model";
-import { RentHistoryModel } from "./rentHistory.model";
-import { DepositLedgerModel, DepositTransactionType } from "./depositLedger.model";
+import { DepositLedgerModel } from "./depositLedger.model";
+
+/**
+ * True iff the error is purely duplicate-key (E11000). Mongoose/driver
+ * bulk-write errors expose per-write codes at either `w.code` or `w.err.code`
+ * depending on version, so check both.
+ */
+function isOnlyDuplicateKeyError(error: unknown): boolean {
+  const e = error as {
+    code?: number;
+    writeErrors?: Array<{ code?: number; err?: { code?: number } }>;
+  };
+  if (e?.code === 11000) return true;
+  return (
+    Array.isArray(e?.writeErrors) &&
+    e.writeErrors.length > 0 &&
+    e.writeErrors.every((w) => (w?.code ?? w?.err?.code) === 11000)
+  );
+}
 
 export interface PaymentAllocation {
   month: string; // YYYY-MM
@@ -50,50 +72,173 @@ export interface SettlementResult {
   maintenanceCharges: number;
   damageCharges: number;
   refundAmount: number;
+  netPayableByTenant: number;
   settlementDetails: Array<{
     description: string;
     amount: number;
   }>;
 }
 
+/**
+ * Ledger invariants after this rewrite:
+ *  - A tenant's balance is ALWAYS the SUM of their ledger entry amounts
+ *    (positive = tenant owes, negative = credit). We never trust a stored
+ *    runningBalance for math — it's recomputed for display only. This makes
+ *    backdated payments, concurrent writes, and partial failures self-healing.
+ *  - Credit is simply a negative balance. No CREDIT_CREATED/CREDIT_APPLIED
+ *    entries are written (the old design zeroed the balance and destroyed
+ *    credit permanently).
+ *  - RENT_CHARGE entries are generated from getRentChargeSchedule — the exact
+ *    same formula used for the on-the-fly due calculation — keyed by
+ *    (dueMonth, chargeKind), so the two systems can never disagree and
+ *    syncing is idempotent.
+ */
 class LedgerService {
-  /**
-   * Get the current running balance for a tenant from ledger
-   */
-  async getCurrentBalance(tenantId: string): Promise<number> {
-    const lastEntry = await RentLedgerModel.findOne({ tenantId })
-      .sort({ effectiveDate: -1, createdAt: -1 })
-      .select("runningBalance");
-    return lastEntry?.runningBalance ?? 0;
+  /** Sum-based balance. Positive = owes, negative = credit. */
+  async getCurrentBalance(tenantId: string, asOfDate?: Date): Promise<number> {
+    const tenant = await TenantModel.findById(tenantId);
+    if (!tenant) return 0;
+    return this.computeBalance(tenant, asOfDate);
+  }
+
+  private async computeBalance(tenant: ITenantDocument, asOfDate?: Date): Promise<number> {
+    const match: Record<string, unknown> = { tenantId: tenant._id };
+    if (asOfDate) {
+      match.effectiveDate = { $lte: asOfDate };
+    }
+    const agg = await RentLedgerModel.aggregate<{ total: number }>([
+      { $match: match },
+      { $group: { _id: null, total: { $sum: "$amount" } } },
+    ]);
+    return agg[0]?.total ?? 0;
   }
 
   /**
-   * Get tenant's full ledger with running balance
+   * Full ledger with running balances recomputed in chronological order so
+   * the statement is always internally consistent.
    */
   async getTenantLedger(tenantId: string): Promise<IRentLedgerEntry[]> {
-    return RentLedgerModel.find({ tenantId }).sort({ effectiveDate: 1, createdAt: 1 });
+    const tenant = await TenantModel.findById(tenantId);
+    if (tenant) {
+      await this.syncRentCharges(tenant);
+    }
+    const entries = await RentLedgerModel.find({ tenantId }).sort({
+      effectiveDate: 1,
+      createdAt: 1,
+    });
+    let running = 0;
+    for (const entry of entries) {
+      running += entry.amount;
+      entry.runningBalance = running;
+    }
+    return entries;
   }
 
-  /**
-   * Calculate outstanding from ledger (source of truth)
-   * Positive = tenant owes, Negative = credit balance
-   */
   async calculateOutstanding(tenantId: string, asOfDate = new Date()): Promise<number> {
-    const balance = await this.getCurrentBalance(tenantId);
-    return Math.max(0, balance); // Outstanding is positive balance
+    const tenant = await TenantModel.findById(tenantId);
+    if (!tenant) return 0;
+    await this.syncRentCharges(tenant, asOfDate);
+    const balance = await this.computeBalance(tenant, asOfDate);
+    return Math.max(0, balance);
   }
 
-  /**
-   * Get credit balance (negative balance = credit)
-   */
   async getCreditBalance(tenantId: string): Promise<number> {
-    const balance = await this.getCurrentBalance(tenantId);
-    return Math.max(0, -balance); // Credit is negative balance
+    const tenant = await TenantModel.findById(tenantId);
+    if (!tenant) return 0;
+    await this.syncRentCharges(tenant);
+    const balance = await this.computeBalance(tenant);
+    return Math.max(0, -balance);
   }
 
   /**
-   * Record payment with ledger entries (non-transactional for standalone MongoDB)
-   * Returns payment, receipt, FIFO allocations, and ledger entries
+   * Idempotently make sure the tenant's ledger contains the OPENING_BALANCE
+   * entry and every RENT_CHARGE the accrual schedule says has fallen due.
+   */
+  async syncRentCharges(tenant: ITenantDocument, asOfDate = new Date()): Promise<void> {
+    // Opening balance (once)
+    if ((tenant.openingDueAmount ?? 0) > 0) {
+      const hasOpening = await RentLedgerModel.exists({
+        tenantId: tenant._id,
+        transactionType: "OPENING_BALANCE",
+      });
+      if (!hasOpening) {
+        try {
+          await RentLedgerModel.create({
+            tenantId: tenant._id,
+            propertyId: tenant.propertyId,
+            transactionType: "OPENING_BALANCE",
+            amount: tenant.openingDueAmount,
+            effectiveDate: tenant.joinedOn,
+            notes: "Opening balance on tenant creation",
+            runningBalance: 0,
+            createdBy: tenant.createdBy,
+          });
+        } catch (error) {
+          // E11000 = a concurrent sync won the race; the unique partial index
+          // on (tenantId, OPENING_BALANCE) guarantees exactly one row.
+          if ((error as { code?: number }).code !== 11000) throw error;
+        }
+      }
+    }
+
+    const schedule = getRentChargeSchedule(tenant, asOfDate);
+    if (!schedule.length) return;
+
+    const existing = await RentLedgerModel.find({
+      tenantId: tenant._id,
+      transactionType: "RENT_CHARGE",
+    }).select("dueMonth chargeKind");
+    const existingKeys = new Set(
+      existing.map((entry) => `${entry.dueMonth}:${entry.chargeKind ?? "MONTHLY"}`)
+    );
+
+    const missing = schedule.filter(
+      (charge) => !existingKeys.has(`${charge.dueMonth}:${charge.kind}`)
+    );
+    if (!missing.length) return;
+
+    // ordered:false + swallowing E11000 makes concurrent syncs safe: the
+    // unique partial index on (tenantId, dueMonth, chargeKind) rejects any
+    // charge a parallel sync already inserted, and the rest still insert.
+    await RentLedgerModel.insertMany(
+      missing.map((charge: RentCharge) => ({
+        tenantId: tenant._id,
+        propertyId: tenant.propertyId,
+        transactionType: "RENT_CHARGE" as const,
+        amount: charge.amount,
+        effectiveDate: charge.dueDate,
+        dueMonth: charge.dueMonth,
+        chargeKind: charge.kind,
+        notes:
+          charge.kind === "MONTHLY"
+            ? `Monthly rent for ${charge.dueMonth}`
+            : charge.kind === "INITIAL_PRORATED"
+              ? `Prorated rent (move-in) for ${charge.dueMonth}`
+              : `Prorated rent (move-out) for ${charge.dueMonth}`,
+        runningBalance: 0,
+        createdBy: tenant.createdBy,
+      })),
+      { ordered: false }
+    ).catch((error: unknown) => {
+      if (!isOnlyDuplicateKeyError(error)) throw error;
+    });
+  }
+
+  /** Refresh the cached dueAmount/creditBalance fields on the tenant doc. */
+  private async refreshTenantCachedBalance(tenant: ITenantDocument): Promise<number> {
+    const balance = await this.computeBalance(tenant);
+    await TenantModel.findByIdAndUpdate(tenant._id, {
+      $set: {
+        dueAmount: Math.max(0, Math.round(balance)),
+        creditBalance: Math.max(0, Math.round(-balance)),
+      },
+    });
+    return balance;
+  }
+
+  /**
+   * Record a payment: sync charges first so the payment lands against real
+   * outstanding amounts, then write the Payment + PAYMENT ledger entry.
    */
   async recordPaymentWithLedger(
     payload: {
@@ -103,107 +248,83 @@ class LedgerService {
       mode: string;
       utr?: string;
       notes?: string;
+      dueMonth?: string;
     },
     userId: string,
     role: UserRole
   ): Promise<CollectPaymentWithLedgerResult> {
-    const tenant = await TenantModel.findOne({ _id: payload.tenantId, active: true });
+    const tenant = await TenantModel.findOne({ _id: payload.tenantId });
     if (!tenant) {
       throw new AppError("Tenant not found", 404);
     }
     await assertPropertyAccess(tenant.propertyId.toString(), userId, role);
 
     const paidOn = payload.paidOn instanceof Date ? payload.paidOn : new Date(payload.paidOn);
-    const paidMonth = paidOn.toISOString().slice(0, 7);
-    const receiptNo = `RCT-${paidMonth}-${require("uuid").v4().slice(0, 8).toUpperCase()}`;
+    const paidMonth = formatMonthKey(paidOn);
+    // "Which month is this payment for" — honor the client's dueMonth when
+    // provided (paying January rent in February must count against January).
+    const dueMonth = payload.dueMonth ?? paidMonth;
+    const receiptNo = `RCT-${paidMonth}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 
-    // Get current balance before payment
-    const balanceBefore = await this.getCurrentBalance(tenant._id.toString());
+    await this.syncRentCharges(tenant);
 
-    // Create payment record
     const payment = await PaymentModel.create({
-      ...payload,
-      dueMonth: paidMonth,
+      tenantId: payload.tenantId,
+      amount: payload.amount,
+      mode: payload.mode,
+      utr: payload.utr,
+      notes: payload.notes,
+      dueMonth,
       paidMonth,
       paidOn,
-      month: paidMonth,
+      month: dueMonth,
       propertyId: tenant.propertyId,
       receiptNo,
       createdBy: userId,
     });
 
-    // Calculate FIFO allocations
-    const allocations = await this.calculateFIFOAllocations(
-      tenant,
-      payload.amount,
-      paidOn
-    );
+    let allocations: PaymentAllocation[];
+    try {
+      // A payment explicitly FOR a month is allocated to that month; only
+      // undirected payments are spread FIFO across outstanding months.
+      allocations = payload.dueMonth
+        ? [{ month: payload.dueMonth, amountApplied: payload.amount, type: "RENT_CHARGE" }]
+        : await this.calculateFIFOAllocations(tenant, payload.amount, paidOn);
+      // Persist them so payment lists can show "which months this covered"
+      payment.allocations = allocations;
+      await payment.save();
 
-    // Create ledger entries for payment and credit
-    const ledgerEntries: Array<{
-      type: LedgerTransactionType;
-      amount: number;
-      runningBalance: number;
-      dueMonth?: string;
-    }> = [];
+      const balanceAfter =
+        (await this.computeBalance(tenant)) - payload.amount;
 
-    let runningBalance = balanceBefore;
-
-    // PAYMENT entry (negative = reduces balance)
-    const paymentEntryAmount = -payload.amount;
-    runningBalance += paymentEntryAmount;
-    await RentLedgerModel.create({
-      tenantId: tenant._id,
-      propertyId: tenant.propertyId,
-      transactionType: "PAYMENT",
-      amount: paymentEntryAmount,
-      effectiveDate: paidOn,
-      dueMonth: paidMonth,
-      paymentId: payment._id,
-      notes: payload.notes,
-      runningBalance,
-      createdBy: userId,
-    });
-    ledgerEntries.push({
-      type: "PAYMENT",
-      amount: paymentEntryAmount,
-      runningBalance,
-      dueMonth: paidMonth,
-    });
-
-    // Check for overpayment (credit created)
-    if (runningBalance < 0) {
-      const creditAmount = -runningBalance;
-      runningBalance = 0;
       await RentLedgerModel.create({
         tenantId: tenant._id,
         propertyId: tenant.propertyId,
-        transactionType: "CREDIT_CREATED",
-        amount: creditAmount,
+        transactionType: "PAYMENT",
+        amount: -payload.amount,
         effectiveDate: paidOn,
-        notes: `Credit from overpayment (Receipt: ${receiptNo})`,
-        runningBalance,
+        dueMonth,
+        paymentId: payment._id,
+        notes: payload.notes,
+        runningBalance: balanceAfter,
         createdBy: userId,
       });
-      ledgerEntries.push({
-        type: "CREDIT_CREATED",
-        amount: creditAmount,
-        runningBalance,
-      });
+    } catch (error) {
+      // Compensation: a Payment without its ledger entry makes the two
+      // balance systems disagree permanently — roll back our own insert.
+      await PaymentModel.deleteOne({ _id: payment._id }).catch(() => undefined);
+      throw error;
     }
 
-    // Update tenant's creditBalance field for quick access
-    const creditBalance = runningBalance < 0 ? -runningBalance : 0;
-    await TenantModel.findByIdAndUpdate(
-      tenant._id,
-      { $set: { creditBalance, dueAmount: Math.max(0, runningBalance) } }
-    );
+    const balance = await this.refreshTenantCachedBalance(tenant);
+    const balanceDue = Math.max(0, Math.round(balance));
+    const creditBalance = Math.max(0, Math.round(-balance));
 
     logger.info("Payment recorded with ledger", {
       tenantId: tenant._id.toString(),
       amount: payload.amount,
       receiptNo,
-      balanceDue: Math.max(0, runningBalance),
+      balanceDue,
       creditBalance,
       allocations: allocations.length,
     });
@@ -215,216 +336,158 @@ class LedgerService {
         tenantName: tenant.fullName,
         amount: payload.amount,
         paidOn: paidOn.toISOString(),
-        balanceDue: Math.max(0, runningBalance),
+        balanceDue,
         creditBalance,
       },
       allocations,
-      ledgerEntries,
+      ledgerEntries: [
+        {
+          type: "PAYMENT",
+          amount: -payload.amount,
+          runningBalance: balance,
+          dueMonth,
+        },
+      ],
     };
   }
 
   /**
-   * Calculate FIFO payment allocations against outstanding rent charges
+   * FIFO allocation: outstanding per month = that month's charge minus the
+   * payments already applied to earlier months (chronological walk).
    */
   private async calculateFIFOAllocations(
     tenant: ITenantDocument,
     paymentAmount: number,
     paidOn: Date
   ): Promise<PaymentAllocation[]> {
+    // Build the chronological list of charges (opening balance first)
+    const buckets: Array<{ month: string; amount: number; type: PaymentAllocation["type"] }> = [];
+    if ((tenant.openingDueAmount ?? 0) > 0) {
+      buckets.push({ month: "OPENING", amount: tenant.openingDueAmount, type: "OPENING_BALANCE" });
+    }
+    for (const charge of getRentChargeSchedule(tenant, paidOn)) {
+      buckets.push({ month: charge.dueMonth, amount: charge.amount, type: "RENT_CHARGE" });
+    }
+
+    // Total already paid before this payment
+    const paidAgg = await PaymentModel.aggregate<{ total: number }>([
+      { $match: { tenantId: tenant._id } },
+      { $group: { _id: null, total: { $sum: "$amount" } } },
+    ]);
+    // The current payment has already been inserted by the caller in some
+    // paths; tolerate both by subtracting it when present.
+    let previouslyPaid = Math.max(0, (paidAgg[0]?.total ?? 0) - paymentAmount);
+
     const allocations: PaymentAllocation[] = [];
-    let remainingAmount = paymentAmount;
-
-    // Get all outstanding rent charges (RENT_CHARGE entries with positive running balance)
-    // We need to find charges that haven't been fully paid
-    const outstandingCharges = await RentLedgerModel.find({
-      tenantId: tenant._id,
-      transactionType: "RENT_CHARGE",
-      effectiveDate: { $lte: paidOn },
-    })
-      .sort({ effectiveDate: 1, createdAt: 1 });
-
-    // Also get OPENING_BALANCE if exists
-    const openingBalance = await RentLedgerModel.findOne({
-      tenantId: tenant._id,
-      transactionType: "OPENING_BALANCE",
-    })
-      .sort({ effectiveDate: 1 });
-
-    // Build a list of outstanding amounts per month
-    const outstandingByMonth = new Map<string, number>();
-
-    if (openingBalance && openingBalance.runningBalance > 0) {
-      outstandingByMonth.set("OPENING", openingBalance.runningBalance);
-    }
-
-    // For each rent charge, calculate how much is still outstanding
-    // This is simplified - in production you'd track each charge's paid amount
-    for (const charge of outstandingCharges) {
-      const monthKey = charge.dueMonth ?? "UNKNOWN";
-      // Find payments already applied to this charge (simplified)
-      // For now, use the running balance approach
-      if (charge.runningBalance > 0) {
-        const currentOutstanding = charge.runningBalance;
-        const existing = outstandingByMonth.get(monthKey) ?? 0;
-        outstandingByMonth.set(monthKey, existing + currentOutstanding);
+    let remaining = paymentAmount;
+    for (const bucket of buckets) {
+      let open = bucket.amount;
+      if (previouslyPaid > 0) {
+        const consumed = Math.min(previouslyPaid, open);
+        open -= consumed;
+        previouslyPaid -= consumed;
       }
+      if (open <= 0) continue;
+      if (remaining <= 0) break;
+      const applied = Math.min(remaining, open);
+      allocations.push({ month: bucket.month, amountApplied: applied, type: bucket.type });
+      remaining -= applied;
     }
-
-    // Apply payment FIFO
-    for (const [month, outstanding] of outstandingByMonth) {
-      if (remainingAmount <= 0) break;
-
-      const applyAmount = Math.min(remainingAmount, outstanding);
-      allocations.push({
-        month,
-        amountApplied: applyAmount,
-        type: month === "OPENING" ? "OPENING_BALANCE" : "RENT_CHARGE",
-      });
-      remainingAmount -= applyAmount;
-    }
-
-    // If there's remaining amount, it becomes credit (handled in caller)
     return allocations;
   }
 
   /**
-   * Generate monthly rent charges for all active tenants (cron job)
-   * Applies available credit automatically
+   * Generate monthly rent charges for all active tenants. Called by the daily
+   * scheduler in server.ts (and lazily from reads/payments via syncRentCharges).
    */
   async generateMonthlyRentCharges(asOfDate = new Date()): Promise<{
     processed: number;
-    chargesCreated: number;
-    creditsApplied: number;
+    errors: number;
   }> {
     const tenants = await TenantModel.find({
       active: true,
       status: TenantStatus.ACTIVE,
-    }).lean();
+    });
 
     let processed = 0;
-    let chargesCreated = 0;
-    let creditsApplied = 0;
-
+    let errors = 0;
     for (const tenant of tenants) {
       try {
-        const property = await PropertyModel.findById(tenant.propertyId).lean();
-        if (!property || !property.active) continue;
-
-        // Calculate due date for this month
-        const dueDate = this.calculateDueDate(tenant, asOfDate);
-        if (dueDate > asOfDate) continue; // Not due yet
-
-        const dueMonth = dueDate.toISOString().slice(0, 7);
-
-        // Check if charge already exists for this month
-        const existingCharge = await RentLedgerModel.findOne({
-          tenantId: tenant._id,
-          transactionType: "RENT_CHARGE",
-          dueMonth,
-        });
-
-        if (existingCharge) continue; // Already charged
-
-        // Get current balance (credit if negative)
-        const currentBalance = await this.getCurrentBalance(tenant._id.toString());
-        const creditBalance = Math.max(0, -currentBalance);
-
-        let runningBalance = currentBalance;
-        let chargeAmount = tenant.monthlyRent;
-
-        // Apply credit if available
-        let creditApplied = 0;
-        if (creditBalance > 0) {
-          creditApplied = Math.min(creditBalance, chargeAmount);
-          chargeAmount -= creditApplied;
-          runningBalance += creditApplied; // Credit reduces negative balance
-
-          await RentLedgerModel.create({
-            tenantId: tenant._id,
-            propertyId: tenant.propertyId,
-            transactionType: "CREDIT_APPLIED",
-            amount: -creditApplied, // Negative = reduces tenant's credit
-            effectiveDate: dueDate,
-            dueMonth,
-            notes: `Credit applied to ${dueMonth} rent`,
-            runningBalance,
-            createdBy: tenant.createdBy,
-          });
-          creditsApplied++;
-        }
-
-        // Create rent charge for remaining amount
-        if (chargeAmount > 0) {
-          runningBalance += chargeAmount;
-          await RentLedgerModel.create({
-            tenantId: tenant._id,
-            propertyId: tenant.propertyId,
-            transactionType: "RENT_CHARGE",
-            amount: chargeAmount,
-            effectiveDate: dueDate,
-            dueMonth,
-            notes: `Monthly rent for ${dueMonth}`,
-            runningBalance,
-            createdBy: tenant.createdBy,
-          });
-          chargesCreated++;
-        }
-
-        // Update tenant's cached fields
-        const newCreditBalance = runningBalance < 0 ? -runningBalance : 0;
-        const newDueAmount = Math.max(0, runningBalance);
-
-        await TenantModel.findByIdAndUpdate(
-          tenant._id,
-          { $set: { creditBalance: newCreditBalance, dueAmount: newDueAmount } }
-        );
-
-        processed++;
+        await this.syncRentCharges(tenant, asOfDate);
+        await this.refreshTenantCachedBalance(tenant);
+        processed += 1;
       } catch (error) {
-        logger.error("Error processing tenant for rent charge", { tenantId: tenant._id, error });
+        errors += 1;
+        logger.error("Error processing tenant for rent charge", {
+          tenantId: tenant._id,
+          error,
+        });
       }
     }
 
-    logger.info("Monthly rent charges generated", { processed, chargesCreated, creditsApplied });
-    return { processed, chargesCreated, creditsApplied };
+    logger.info("Monthly rent charges generated", { processed, errors });
+    return { processed, errors };
   }
 
   /**
-   * Calculate due date for a tenant based on rentDueDay and proration mode
+   * Move-out settlement as of a (possibly hypothetical) vacate date. Computed
+   * from the accrual schedule directly — nothing is persisted.
    */
-  private calculateDueDate(tenant: ITenantDocument, asOfDate: Date): Date {
-    const year = asOfDate.getUTCFullYear();
-    const month = asOfDate.getUTCMonth();
-    const dueDay = Math.min(tenant.rentDueDay, new Date(Date.UTC(year, month + 1, 0)).getUTCDate());
-    return new Date(Date.UTC(year, month, dueDay));
-  }
-
-  /**
-   * Calculate move-out settlement
-   */
-  async calculateSettlement(tenantId: string, vacatedOn: Date, userId: string, role: UserRole): Promise<SettlementResult> {
+  async calculateSettlement(
+    tenantId: string,
+    vacatedOn: Date,
+    userId: string,
+    role: UserRole
+  ): Promise<SettlementResult> {
     const tenant = await TenantModel.findOne({ _id: tenantId }).lean();
     if (!tenant) {
       throw new AppError("Tenant not found", 404);
     }
     await assertPropertyAccess(tenant.propertyId.toString(), userId, role);
 
-    const outstandingRent = await this.calculateOutstanding(tenantId, vacatedOn);
-    const creditBalance = await this.getCreditBalance(tenantId);
-    const depositHeld = tenant.advanceAmount ?? 0;
+    const paidAgg = await PaymentModel.aggregate<{ total: number }>([
+      // All payments count — tenants often settle dues days AFTER moving out,
+      // and excluding those would deduct already-paid rent from the deposit.
+      { $match: { tenantId: tenant._id } },
+      { $group: { _id: null, total: { $sum: "$amount" } } },
+    ]);
+    const totalPaid = paidAgg[0]?.total ?? 0;
 
-    // Get maintenance charges for this tenant
-    const maintenanceAgg = await require("../maintenance/maintenance.model").MaintenanceModel.aggregate([
-      { $match: { tenantId: tenant._id, status: "resolved", servicedOn: { $lte: vacatedOn } } },
-      { $group: { _id: null, total: { $sum: { $ifNull: ["$actualCost", "$estimatedCost"] } } } },
+    const asIfVacated = { ...tenant, vacatedOn };
+    const outstandingRent = calculateTenantDueAmount(
+      asIfVacated,
+      totalPaid,
+      tenant.openingDueAmount ?? 0,
+      vacatedOn
+    );
+    const accrued =
+      getRentChargeSchedule(asIfVacated, vacatedOn).reduce((sum, c) => sum + c.amount, 0) +
+      (tenant.openingDueAmount ?? 0);
+    const creditBalance = Math.max(0, Math.round(totalPaid - accrued));
+
+    const depositHeld = tenant.securityDeposit ?? tenant.advanceAmount ?? 0;
+
+    // Maintenance: only count real, resolved costs — estimates are not spend.
+    const { MaintenanceModel } = await import("../maintenance/maintenance.model");
+    const maintenanceAgg = await MaintenanceModel.aggregate<{ total: number }>([
+      {
+        $match: {
+          tenantId: tenant._id,
+          status: "resolved",
+          servicedOn: { $lte: vacatedOn },
+          actualCost: { $gt: 0 },
+        },
+      },
+      { $group: { _id: null, total: { $sum: "$actualCost" } } },
     ]);
     const maintenanceCharges = maintenanceAgg[0]?.total ?? 0;
 
-    // For now, damage charges = 0 (would need damage assessment flow)
     const damageCharges = 0;
-
     const totalDeductions = outstandingRent + maintenanceCharges + damageCharges;
-    const refundAmount = Math.max(0, depositHeld - totalDeductions);
+    // Credit the tenant holds is theirs: it adds to what must be returned.
+    const net = depositHeld + creditBalance - totalDeductions;
+    const refundAmount = Math.max(0, net);
+    const netPayableByTenant = Math.max(0, -net);
 
     const settlementDetails = [
       { description: "Outstanding Rent", amount: outstandingRent },
@@ -434,6 +497,7 @@ class LedgerService {
       { description: "Deposit Held", amount: depositHeld },
       { description: "Credit Balance (applied)", amount: creditBalance },
       { description: "Refund Amount", amount: refundAmount },
+      { description: "Payable by Tenant", amount: netPayableByTenant },
     ];
 
     return {
@@ -446,36 +510,100 @@ class LedgerService {
       maintenanceCharges,
       damageCharges,
       refundAmount,
+      netPayableByTenant,
       settlementDetails,
     };
   }
 
   /**
-   * Backfill ledger for existing tenant (migration)
+   * Rebuild a tenant's ledger from scratch (idempotent): wipe and replay
+   * opening balance, scheduled rent charges, and payments in order. Used
+   * after payment edits.
    */
-  async backfillTenantLedger(tenantId: string): Promise<void> {
+  async rebuildTenantLedger(tenantId: string): Promise<void> {
     const tenant = await TenantModel.findById(tenantId);
     if (!tenant) return;
 
-    let runningBalance = 0;
+    await RentLedgerModel.deleteMany({ tenantId: tenant._id });
+    await DepositLedgerModel.deleteMany({
+      tenantId: tenant._id,
+      transactionType: "ADVANCE_RECEIVED",
+    });
 
-    // 1. OPENING_BALANCE if openingDueAmount > 0
-    if (tenant.openingDueAmount > 0) {
-      runningBalance += tenant.openingDueAmount;
-      await RentLedgerModel.create({
-        tenantId: tenant._id,
-        propertyId: tenant.propertyId,
+    type PendingEntry = {
+      transactionType: LedgerTransactionType;
+      amount: number;
+      effectiveDate: Date;
+      dueMonth?: string;
+      chargeKind?: RentCharge["kind"];
+      paymentId?: unknown;
+      notes?: string;
+      createdBy: unknown;
+    };
+    const pending: PendingEntry[] = [];
+
+    if ((tenant.openingDueAmount ?? 0) > 0) {
+      pending.push({
         transactionType: "OPENING_BALANCE",
         amount: tenant.openingDueAmount,
         effectiveDate: tenant.joinedOn,
         notes: "Opening balance on tenant creation",
-        runningBalance,
         createdBy: tenant.createdBy,
       });
     }
 
-    // 2. ADVANCE_RECEIVED if advanceAmount > 0
-    if (tenant.advanceAmount > 0) {
+    for (const charge of getRentChargeSchedule(tenant)) {
+      pending.push({
+        transactionType: "RENT_CHARGE",
+        amount: charge.amount,
+        effectiveDate: charge.dueDate,
+        dueMonth: charge.dueMonth,
+        chargeKind: charge.kind,
+        notes: `Rent for ${charge.dueMonth}`,
+        createdBy: tenant.createdBy,
+      });
+    }
+
+    const payments = await PaymentModel.find({ tenantId: tenant._id })
+      .sort({ paidOn: 1 })
+      .lean();
+    for (const payment of payments) {
+      const paidOn = new Date(payment.paidOn);
+      pending.push({
+        transactionType: "PAYMENT",
+        amount: -payment.amount,
+        effectiveDate: paidOn,
+        dueMonth: payment.dueMonth ?? formatMonthKey(paidOn),
+        paymentId: payment._id,
+        notes: payment.notes,
+        createdBy: payment.createdBy,
+      });
+    }
+
+    pending.sort((a, b) => a.effectiveDate.getTime() - b.effectiveDate.getTime());
+    let running = 0;
+    const docs = pending.map((entry) => {
+      running += entry.amount;
+      return {
+        ...entry,
+        tenantId: tenant._id,
+        propertyId: tenant.propertyId,
+        runningBalance: running,
+      };
+    });
+    if (docs.length) {
+      // ordered:false + E11000 swallow: a concurrent lazy syncRentCharges may
+      // insert a RENT_CHARGE between our deleteMany and this replay; the
+      // unique partial index rejects only that row (identical amount/month),
+      // and every other entry — including PAYMENTs — still lands.
+      await RentLedgerModel.insertMany(docs, { ordered: false }).catch(
+        (error: unknown) => {
+          if (!isOnlyDuplicateKeyError(error)) throw error;
+        }
+      );
+    }
+
+    if ((tenant.advanceAmount ?? 0) > 0) {
       await DepositLedgerModel.create({
         tenantId: tenant._id,
         propertyId: tenant.propertyId,
@@ -488,99 +616,18 @@ class LedgerService {
       });
     }
 
-    // 3. Replay all payments
-    const payments = await PaymentModel.find({ tenantId: tenant._id, paidOn: { $lte: new Date() } })
-      .sort({ paidOn: 1 })
-      .lean();
+    await this.refreshTenantCachedBalance(tenant);
 
-    for (const payment of payments) {
-      const paidOn = new Date(payment.paidOn);
-      const paidMonth = paidOn.toISOString().slice(0, 7);
-
-      // PAYMENT entry
-      const paymentAmount = -payment.amount;
-      runningBalance += paymentAmount;
-
-      await RentLedgerModel.create({
-        tenantId: tenant._id,
-        propertyId: tenant.propertyId,
-        transactionType: "PAYMENT",
-        amount: paymentAmount,
-        effectiveDate: paidOn,
-        dueMonth: paidMonth,
-        paymentId: payment._id,
-        notes: payment.notes,
-        runningBalance,
-        createdBy: payment.createdBy,
-      });
-
-      // Check for overpayment (credit)
-      if (runningBalance < 0) {
-        const creditAmount = -runningBalance;
-        runningBalance = 0;
-        await RentLedgerModel.create({
-          tenantId: tenant._id,
-          propertyId: tenant.propertyId,
-          transactionType: "CREDIT_CREATED",
-          amount: creditAmount,
-          effectiveDate: paidOn,
-          notes: `Credit from overpayment (Receipt: ${payment.receiptNo})`,
-          runningBalance,
-          createdBy: payment.createdBy,
-        });
-      }
-    }
-
-    // 4. Generate historical RENT_CHARGE entries for past months
-    // Get all accrued due months from joinedOn to now
-    const accruedMonths = getAccruedDueMonths(
-      tenant.joinedOn,
-      tenant.rentDueDay,
-      new Date(),
-      tenant.rentDueDayHistory
-    );
-
-    for (const month of accruedMonths) {
-      const [year, monthIndex] = month.split("-").map(Number);
-      const dueDate = new Date(Date.UTC(year, monthIndex - 1, tenant.rentDueDay));
-
-      // Skip if payment already covered this (simplified)
-      const existingCharge = await RentLedgerModel.findOne({
-        tenantId: tenant._id,
-        transactionType: "RENT_CHARGE",
-        dueMonth: month,
-      });
-
-      if (existingCharge) continue;
-
-      runningBalance += tenant.monthlyRent;
-      await RentLedgerModel.create({
-        tenantId: tenant._id,
-        propertyId: tenant.propertyId,
-        transactionType: "RENT_CHARGE",
-        amount: tenant.monthlyRent,
-        effectiveDate: dueDate,
-        dueMonth: month,
-        notes: `Monthly rent for ${month}`,
-        runningBalance,
-        createdBy: tenant.createdBy,
-      });
-    }
-
-    // 5. Update tenant's cached fields
-    const finalCreditBalance = runningBalance < 0 ? -runningBalance : 0;
-    const finalDueAmount = Math.max(0, runningBalance);
-
-    await TenantModel.findByIdAndUpdate(
-      tenant._id,
-      { $set: { creditBalance: finalCreditBalance, dueAmount: finalDueAmount } }
-    );
-
-    logger.info("Tenant ledger backfilled", {
+    logger.info("Tenant ledger rebuilt", {
       tenantId,
-      finalDueAmount,
-      finalCreditBalance,
+      entries: docs.length,
+      finalBalance: running,
     });
+  }
+
+  /** Back-compat alias (old name) — same idempotent rebuild. */
+  async backfillTenantLedger(tenantId: string): Promise<void> {
+    return this.rebuildTenantLedger(tenantId);
   }
 }
 

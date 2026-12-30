@@ -5,10 +5,20 @@ import { ExpenseModel } from "./expenses.model";
 import { CreateExpenseInput } from "./expenses.types";
 
 class ExpenseService {
-  async listByMonth(month: string, userId: string, role: UserRole) {
-    const query: Record<string, unknown> = { month };
-    const scopedPropertyIds = await getScopedPropertyIds(userId, role);
-    if (role !== UserRole.ADMIN) {
+  async listByMonth(
+    filters: { month?: string; propertyId?: string },
+    userId: string,
+    role: UserRole
+  ) {
+    const query: Record<string, unknown> = {};
+    if (filters.month) {
+      query.month = filters.month;
+    }
+    if (filters.propertyId) {
+      await assertPropertyAccess(filters.propertyId, userId, role);
+      query.propertyId = filters.propertyId;
+    } else if (role !== UserRole.ADMIN) {
+      const scopedPropertyIds = await getScopedPropertyIds(userId, role);
       query.propertyId = { $in: scopedPropertyIds ?? [] };
     }
     return ExpenseModel.find(query).sort({ spentOn: -1 });

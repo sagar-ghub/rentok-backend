@@ -23,37 +23,52 @@ class DashboardService {
     const monthEnd = new Date(now);
 
     const scopedPropertyIds = await getScopedPropertyIds(userId, role);
+    // IMPORTANT: aggregation $match does NOT cast strings to ObjectId the way
+    // find() does — every scoped aggregate below must use real ObjectIds, or
+    // owners/caretakers silently get 0 for all money totals.
+    const scopedObjectIds = (scopedPropertyIds ?? []).map(
+      (id) => new mongoose.Types.ObjectId(id)
+    );
     const propertyQuery =
-      role === UserRole.ADMIN ? { active: true } : { active: true, _id: { $in: scopedPropertyIds ?? [] } };
-    const tenantQuery = role === UserRole.ADMIN ? { active: true } : { active: true, propertyId: { $in: scopedPropertyIds ?? [] } };
+      role === UserRole.ADMIN ? { active: true } : { active: true, _id: { $in: scopedObjectIds } };
+    const tenantQuery =
+      role === UserRole.ADMIN
+        ? { active: true }
+        : { active: true, propertyId: { $in: scopedObjectIds } };
     const paymentQuery =
       role === UserRole.ADMIN
         ? { paidOn: { $gte: monthStart, $lte: monthEnd } }
         : {
             paidOn: { $gte: monthStart, $lte: monthEnd },
-            propertyId: { $in: scopedPropertyIds ?? [] },
+            propertyId: { $in: scopedObjectIds },
           };
     const expenseQuery =
       role === UserRole.ADMIN
         ? { spentOn: { $gte: monthStart, $lte: monthEnd } }
         : {
             spentOn: { $gte: monthStart, $lte: monthEnd },
-            propertyId: { $in: scopedPropertyIds ?? [] },
+            propertyId: { $in: scopedObjectIds },
           };
     const maintenanceQuery =
       role === UserRole.ADMIN
         ? { status: { $in: [MaintenanceStatus.OPEN, MaintenanceStatus.IN_PROGRESS] } }
         : {
             status: { $in: [MaintenanceStatus.OPEN, MaintenanceStatus.IN_PROGRESS] },
-            propertyId: { $in: scopedPropertyIds ?? [] },
+            propertyId: { $in: scopedObjectIds },
           };
+    // Only real, resolved costs count as spend — an estimate is not an expense.
     const maintenanceExpenseQuery =
       role === UserRole.ADMIN
-        ? { servicedOn: { $gte: monthStart, $lte: monthEnd }, status: MaintenanceStatus.RESOLVED }
+        ? {
+            servicedOn: { $gte: monthStart, $lte: monthEnd },
+            status: MaintenanceStatus.RESOLVED,
+            actualCost: { $gt: 0 },
+          }
         : {
             servicedOn: { $gte: monthStart, $lte: monthEnd },
             status: MaintenanceStatus.RESOLVED,
-            propertyId: { $in: scopedPropertyIds ?? [] },
+            actualCost: { $gt: 0 },
+            propertyId: { $in: scopedObjectIds },
           };
 
     const [
@@ -77,12 +92,7 @@ class DashboardService {
       ]),
       MaintenanceModel.aggregate([
         { $match: maintenanceExpenseQuery },
-        {
-          $group: {
-            _id: null,
-            total: { $sum: { $ifNull: ["$actualCost", "$estimatedCost"] } },
-          },
-        },
+        { $group: { _id: null, total: { $sum: "$actualCost" } } },
       ]),
     ]);
 
@@ -97,9 +107,7 @@ class DashboardService {
       role === UserRole.ADMIN
         ? { active: true, status: TenantStatus.ACTIVE }
         : {
-            propertyId: {
-              $in: (scopedPropertyIds ?? []).map((id) => new mongoose.Types.ObjectId(id)),
-            },
+            propertyId: { $in: scopedObjectIds },
             active: true,
             status: TenantStatus.ACTIVE,
           };
@@ -123,51 +131,59 @@ class DashboardService {
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]);
 
-    // Get credit balances
-    const creditAgg = await RentLedgerModel.aggregate([
-      {
-        $match: {
-          tenantId: { $in: tenantIds },
-          transactionType: { $in: ["CREDIT_CREATED", "CREDIT_APPLIED"] },
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
+    // Credit = sum of each tenant's negative ledger balance. (Credit is
+    // literally rent paid ahead, so it doubles as "prepaid rent".)
+    const balanceAgg = await RentLedgerModel.aggregate<{ _id: unknown; balance: number }>([
+      { $match: { tenantId: { $in: tenantIds } } },
+      { $group: { _id: "$tenantId", balance: { $sum: "$amount" } } },
     ]);
+    const totalCreditFromLedger = balanceAgg.reduce(
+      (sum, row) => sum + Math.max(0, -(row.balance ?? 0)),
+      0
+    );
 
     // Get total deposits held
-    const totalDepositsHeld = tenants.reduce((sum, tenant) => sum + (tenant.advanceAmount ?? 0), 0);
+    // securityDeposit is the money held against the tenancy (advanceAmount is a
+    // separate, independent field since the de-aliasing fix).
+    const totalDepositsHeld = tenants.reduce(
+      (sum, tenant) => sum + (tenant.securityDeposit ?? 0),
+      0
+    );
 
-    // Get prepaid rent (payments for future months)
-    const prepaidRentAgg = await PaymentModel.aggregate([
-      {
-        $match: {
-          tenantId: { $in: tenantIds },
-          paidOn: { $gt: now },
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]);
-
-    // Get outstanding vacated dues
-    const vacatedTenantIds = tenants.filter((t) => t.status === TenantStatus.VACATED).map((t) => t._id);
+    // Outstanding dues of vacated tenants. Vacated tenants have active:false,
+    // so they must be queried separately from the (active-only) tenant list.
+    const vacatedQuery =
+      role === UserRole.ADMIN
+        ? { status: TenantStatus.VACATED }
+        : { status: TenantStatus.VACATED, propertyId: { $in: scopedObjectIds } };
+    const vacatedTenants = await TenantModel.find(vacatedQuery);
     let outstandingVacatedDues = 0;
-    if (vacatedTenantIds.length > 0) {
+    if (vacatedTenants.length > 0) {
       const vacatedPaymentsAgg = await PaymentModel.aggregate<{ _id: string; totalPaid: number }>([
-        { $match: { tenantId: { $in: vacatedTenantIds }, paidOn: { $lte: now } } },
+        {
+          $match: {
+            tenantId: { $in: vacatedTenants.map((t) => t._id) },
+            paidOn: { $lte: now },
+          },
+        },
         { $group: { _id: "$tenantId", totalPaid: { $sum: "$amount" } } },
       ]);
       const vacatedPaidMap = new Map<string, number>(
         vacatedPaymentsAgg.map((item) => [String(item._id), item.totalPaid ?? 0])
       );
 
-      const vacatedDuePromises = tenants
-        .filter((t) => t.status === TenantStatus.VACATED)
-        .map(async (tenant) => {
-          const totalPaid = vacatedPaidMap.get(String(tenant._id)) ?? 0;
-          return calculateTenantDueAmount(tenant, totalPaid, tenant.openingDueAmount ?? 0, tenant.vacatedOn ?? now);
-        });
-      const vacatedDues = await Promise.all(vacatedDuePromises);
-      outstandingVacatedDues = vacatedDues.reduce((sum, d) => sum + d, 0);
+      outstandingVacatedDues = vacatedTenants.reduce((sum, tenant) => {
+        const totalPaid = vacatedPaidMap.get(String(tenant._id)) ?? 0;
+        return (
+          sum +
+          calculateTenantDueAmount(
+            tenant,
+            totalPaid,
+            tenant.openingDueAmount ?? 0,
+            tenant.vacatedOn ?? now
+          )
+        );
+      }, 0);
     }
 
     // Calculate pending dues for active tenants
@@ -213,9 +229,9 @@ class DashboardService {
     const availableProperties = Math.max(0, properties.length - occupiedProperties);
 
     const rentEarned = rentEarnedAgg[0]?.total ?? 0;
-    const totalCredit = Math.abs(creditAgg[0]?.total ?? 0);
+    const totalCredit = Math.round(totalCreditFromLedger);
     const totalDeposits = totalDepositsHeld;
-    const prepaidRent = prepaidRentAgg[0]?.total ?? 0;
+    const prepaidRent = totalCredit;
 
     const summary: DashboardSummary = {
       totalProperties: properties.length,
@@ -235,11 +251,13 @@ class DashboardService {
       occupiedBeds,
     };
 
-    await DashboardSnapshotModel.create({
-      month,
-      ...summary,
-      generatedBy: userId,
-    });
+    // One snapshot per user per month (upsert) — creating a document on every
+    // dashboard GET grows the collection without bound.
+    await DashboardSnapshotModel.findOneAndUpdate(
+      { month, generatedBy: userId },
+      { $set: { ...summary, month, generatedBy: userId } },
+      { upsert: true }
+    );
 
     logger.info("Dashboard summary generated", { userId, month });
     return summary;

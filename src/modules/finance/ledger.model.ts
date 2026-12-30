@@ -20,6 +20,7 @@ export interface IRentLedgerEntry extends Document {
   amount: number; // Positive = charge to tenant, Negative = payment/credit
   effectiveDate: Date;
   dueMonth?: string; // YYYY-MM format for rent charges
+  chargeKind?: "INITIAL_PRORATED" | "MONTHLY" | "FINAL_PRORATED";
   paymentId?: mongoose.Types.ObjectId;
   notes?: string;
   runningBalance: number; // Balance AFTER this entry
@@ -52,6 +53,10 @@ const ledgerEntrySchema = new Schema<IRentLedgerEntry>(
     amount: { type: Number, required: true },
     effectiveDate: { type: Date, required: true, index: true },
     dueMonth: { type: String, index: true }, // YYYY-MM
+    chargeKind: {
+      type: String,
+      enum: ["INITIAL_PRORATED", "MONTHLY", "FINAL_PRORATED"],
+    },
     paymentId: { type: Schema.Types.ObjectId, ref: "Payment" },
     notes: { type: String, trim: true },
     runningBalance: { type: Number, required: true },
@@ -65,5 +70,23 @@ ledgerEntrySchema.index({ tenantId: 1, effectiveDate: 1 });
 ledgerEntrySchema.index({ tenantId: 1, transactionType: 1 });
 ledgerEntrySchema.index({ tenantId: 1, dueMonth: 1 });
 ledgerEntrySchema.index({ propertyId: 1, effectiveDate: 1 });
+
+// Uniqueness backstops for the lazy syncRentCharges path: concurrent syncs
+// (parallel API calls, scheduler overlap, multiple instances) must not be able
+// to insert the same charge twice. Partial filters keep PAYMENT entries out.
+ledgerEntrySchema.index(
+  { tenantId: 1, dueMonth: 1, chargeKind: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { transactionType: "RENT_CHARGE" },
+  }
+);
+ledgerEntrySchema.index(
+  { tenantId: 1, transactionType: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { transactionType: "OPENING_BALANCE" },
+  }
+);
 
 export const RentLedgerModel = mongoose.model<IRentLedgerEntry>("RentLedger", ledgerEntrySchema);

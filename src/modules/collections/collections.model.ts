@@ -5,6 +5,12 @@ import {
   ReminderStatus,
 } from "./collections.types";
 
+export interface IPaymentAllocationSubdoc {
+  month: string; // YYYY-MM
+  amountApplied: number;
+  type: "RENT_CHARGE" | "CREDIT_APPLIED" | "OPENING_BALANCE";
+}
+
 export interface IPaymentDocument extends Document {
   tenantId: mongoose.Types.ObjectId;
   propertyId: mongoose.Types.ObjectId;
@@ -17,6 +23,7 @@ export interface IPaymentDocument extends Document {
   utr?: string;
   notes?: string;
   receiptNo: string;
+  allocations?: IPaymentAllocationSubdoc[];
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -35,6 +42,23 @@ const paymentSchema = new Schema<IPaymentDocument>(
     utr: { type: String, trim: true },
     notes: { type: String, trim: true },
     receiptNo: { type: String, required: true, unique: true },
+    allocations: {
+      type: [
+        new Schema(
+          {
+            month: { type: String, required: true },
+            amountApplied: { type: Number, required: true },
+            type: {
+              type: String,
+              enum: ["RENT_CHARGE", "CREDIT_APPLIED", "OPENING_BALANCE"],
+              required: true,
+            },
+          },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+    },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
   },
   { timestamps: true }

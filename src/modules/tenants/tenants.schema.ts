@@ -19,6 +19,8 @@ export const createTenantSchema = z.object({
   leaseStart: z.coerce.date().optional(),
   leaseEnd: z.coerce.date().optional(),
   remarks: z.string().trim().optional(),
+  // Billing convention override; defaults to the property's billingMode.
+  billingMode: z.enum(["postpaid", "prepaid"]).optional(),
 });
 
 export const updateLeaseSchema = z.object({
@@ -42,6 +44,7 @@ export const updateTenantSchema = z.object({
   leaseStart: z.coerce.date().optional(),
   leaseEnd: z.coerce.date().optional(),
   remarks: z.string().trim().optional(),
+  billingMode: z.enum(["postpaid", "prepaid"]).optional(),
 });
 
 export const removeTenantSchema = z.object({

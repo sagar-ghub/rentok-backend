@@ -5,8 +5,12 @@ import { sendSuccess } from "../../utils/response";
 import { tenantService } from "./tenants.service";
 
 export const listTenants = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const includeInactiveRaw = req.query.includeInactive;
+  // validate() replaces req.query with the zod-parsed object, so this value
+  // may already be a boolean — comparing only against the string "true" made
+  // includeInactive permanently false (vacated tenants could never be listed).
+  const includeInactiveRaw = req.query.includeInactive as unknown;
   const includeInactive =
+    includeInactiveRaw === true ||
     includeInactiveRaw === "true" ||
     includeInactiveRaw === "1";
 
@@ -77,21 +81,23 @@ export const getTenantLedger = asyncHandler(async (req: AuthRequest, res: Respon
 });
 
 export const getTenantOutstanding = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const outstanding = await tenantService.getTenantOutstanding(
+  const result = await tenantService.getTenantOutstanding(
     String(req.params.tenantId),
     req.user!.userId,
     req.user!.role
   );
-  return sendSuccess(res, "Tenant outstanding fetched", { outstanding });
+  // result is already { outstanding } — wrapping it again would double-nest
+  return sendSuccess(res, "Tenant outstanding fetched", result);
 });
 
 export const getTenantCredit = asyncHandler(async (req: AuthRequest, res: Response) => {
-  const credit = await tenantService.getTenantCredit(
+  const result = await tenantService.getTenantCredit(
     String(req.params.tenantId),
     req.user!.userId,
     req.user!.role
   );
-  return sendSuccess(res, "Tenant credit balance fetched", { credit });
+  // result is already { creditBalance } — avoid double nesting
+  return sendSuccess(res, "Tenant credit balance fetched", result);
 });
 
 export const calculateSettlement = asyncHandler(async (req: AuthRequest, res: Response) => {

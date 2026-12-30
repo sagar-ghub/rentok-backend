@@ -1,4 +1,3 @@
-import { v4 as uuid } from "uuid";
 import { logger } from "../../config/logger";
 import { AppError } from "../../middleware/errorHandler";
 import { UserRole } from "../../types";
@@ -77,18 +76,26 @@ class CollectionService {
       payment.amount = newAmount;
       payment.paidOn = normalizedPaidOn;
       payment.paidMonth = normalizedPaidOn.toISOString().slice(0, 7);
-      payment.month = payment.paidMonth;
-      payment.dueMonth = payment.paidMonth;
+      // dueMonth = which month this payment is FOR; keep the existing value
+      // unless the caller changes it — do not overwrite with the paid month.
+      payment.dueMonth = payload.dueMonth ?? payment.dueMonth ?? payment.paidMonth;
+      payment.month = payment.dueMonth;
       payment.mode = payload.mode ?? payment.mode;
       payment.utr = payload.utr ?? payment.utr;
       payment.notes = payload.notes ?? payment.notes;
+      // Old allocations no longer reflect the edited amount/months. When the
+      // payment is directed at a known month we can recompute it; otherwise
+      // clear rather than display a stale breakdown.
+      payment.allocations = payment.dueMonth
+        ? [{ month: payment.dueMonth, amountApplied: payment.amount, type: "RENT_CHARGE" }]
+        : undefined;
       await payment.save();
 
-      // Recalculate ledger for this tenant (simplified - in production would need more sophisticated handling)
+      // Rebuild the tenant's ledger from scratch (idempotent: wipes and
+      // replays), so an edit can never duplicate entries.
       const tenant = await TenantModel.findById(payment.tenantId);
       if (tenant) {
-        // For now, recalculate from scratch - in production would do delta
-        await ledgerService.backfillTenantLedger(tenant._id.toString());
+        await ledgerService.rebuildTenantLedger(tenant._id.toString());
       }
 
       logger.info("Payment updated", {

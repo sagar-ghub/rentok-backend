@@ -29,6 +29,7 @@ export interface ITenant {
   leaseStart?: Date;
   leaseEnd?: Date;
   remarks?: string;
+  billingMode?: "postpaid" | "prepaid";
   active: boolean;
   vacatedOn?: Date;
   vacateReason?: string;
@@ -53,6 +54,7 @@ export interface CreateTenantInput {
   leaseStart?: Date;
   leaseEnd?: Date;
   remarks?: string;
+  billingMode?: "postpaid" | "prepaid";
 }
 
 export interface UpdateLeaseInput {
@@ -76,6 +78,7 @@ export interface UpdateTenantInput {
   leaseStart?: Date;
   leaseEnd?: Date;
   remarks?: string;
+  billingMode?: "postpaid" | "prepaid";
 }
 
 export interface RemoveTenantInput {

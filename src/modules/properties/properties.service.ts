@@ -1,6 +1,8 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import mongoose from "mongoose";
 import { logger } from "../../config/logger";
+import { normalizePhone } from "../../utils/phone";
 import { env } from "../../config/env";
 import { AppError } from "../../middleware/errorHandler";
 import { UserRole } from "../../types";
@@ -12,6 +14,18 @@ import { PropertyModel } from "./properties.model";
 import { CreatePropertyInput, PropertyType, UpdatePropertyInput } from "./properties.types";
 
 class PropertyService {
+  /** The app sends `caretakerName`; the model stores `caretaker`. */
+  private mapCaretakerName<T extends { caretaker?: string; caretakerName?: string }>(
+    payload: T
+  ): T {
+    const mapped = { ...payload };
+    if (!mapped.caretaker && mapped.caretakerName) {
+      mapped.caretaker = mapped.caretakerName;
+    }
+    delete mapped.caretakerName;
+    return mapped;
+  }
+
   private async applyOccupiedBeds<T extends { _id: unknown }>(properties: T[]): Promise<T[]> {
     if (!properties.length) {
       return properties;
@@ -56,7 +70,7 @@ class PropertyService {
       }
 
       const property = await PropertyModel.create({
-        ...payload,
+        ...this.mapCaretakerName(payload as CreatePropertyInput & { caretakerName?: string }),
         type: payload.type ?? PropertyType.HOSTELS,
         totalBeds: payload.totalBeds ?? 0,
         occupiedBeds: 0,
@@ -74,10 +88,11 @@ class PropertyService {
 
   async getById(propertyId: string, userId: string, role: UserRole) {
     const scopeQuery = await scopedPropertyQuery(userId, role);
+    // scopeQuery itself contains an _id filter ({_id: {$in: [...]}}), so it
+    // must be AND-ed with the requested id — spreading it after _id used to
+    // OVERWRITE the id and return the caller's first property instead.
     const property = await PropertyModel.findOne({
-      _id: propertyId,
-      active: true,
-      ...scopeQuery,
+      $and: [{ _id: propertyId }, { active: true }, scopeQuery],
     });
     if (!property) {
       throw new AppError("Property not found", 404);
@@ -96,7 +111,11 @@ class PropertyService {
         role === UserRole.ADMIN ? { _id: propertyId } : { _id: propertyId, createdBy: userId };
       const updated = await PropertyModel.findOneAndUpdate(
         updateQuery,
-        { $set: payload },
+        {
+          $set: this.mapCaretakerName(
+            payload as UpdatePropertyInput & { caretakerName?: string }
+          ),
+        },
         { new: true, runValidators: true }
       );
 
@@ -156,8 +175,13 @@ class PropertyService {
     }
 
     const ownerId = role === UserRole.ADMIN ? payload.ownerId ?? String(property.createdBy) : userId;
-    const normalizedPhone = payload.caretakerPhone.trim();
-    let caretakerUser = await UserModel.findOne({ phone: normalizedPhone, active: true });
+    // Same E.164 normalization as login/register — a caretaker stored with a
+    // raw 10-digit phone could never log in from the app (it sends +91...).
+    const normalizedPhone = normalizePhone(payload.caretakerPhone);
+    let caretakerUser = await UserModel.findOne({
+      $or: [{ phone: normalizedPhone }, { phone: payload.caretakerPhone.trim() }],
+      active: true,
+    });
     let onboarding:
       | {
           accountCreated: boolean;
@@ -174,7 +198,12 @@ class PropertyService {
         throw new AppError("Caretaker belongs to another owner", 403);
       }
     } else {
-      const tempPassword = env.CARETAKER_TEMP_PASSWORD;
+      // Random per-account temp password — a shared static password means
+      // every caretaker can log into every other caretaker's account.
+      const tempPassword = crypto
+        .randomBytes(9)
+        .toString("base64url")
+        .slice(0, 10);
       const hashedPassword = await bcrypt.hash(tempPassword, 10);
       caretakerUser = await UserModel.create({
         name: payload.caretaker?.trim() || `Caretaker ${normalizedPhone}`,

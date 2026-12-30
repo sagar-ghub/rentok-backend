@@ -10,6 +10,7 @@ export interface IMaintenanceDocument extends Document {
   priority: MaintenancePriority;
   status: MaintenanceStatus;
   serviceProvider?: string;
+  requestedOn?: Date;
   servicedOn: Date;
   estimatedCost?: number;
   actualCost?: number;
@@ -36,6 +37,7 @@ const maintenanceSchema = new Schema<IMaintenanceDocument>(
       default: MaintenanceStatus.OPEN,
     },
     serviceProvider: { type: String, trim: true },
+    requestedOn: { type: Date, default: Date.now },
     servicedOn: { type: Date, required: true, default: Date.now },
     estimatedCost: { type: Number, min: 0 },
     actualCost: { type: Number, min: 0 },
